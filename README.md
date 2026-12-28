@@ -48,6 +48,42 @@ The changes of `shop.orders` are then in the topic `prod.shop.orders`.
 - [connector.yaml](kind/connector.yaml): the connector. `database.hostname` has the names of Horus's pods, which stay when
   their addresses change.
 
+### Without Kafka
+
+[Debezium Server](https://debezium.io/documentation/reference/stable/operations/debezium-server.html) runs the connector
+without Kafka Connect, and sends the messages elsewhere: to an HTTP endpoint, Redis, Pub/Sub, Kinesis and others. In its
+directory, unpack the zip into `connectors`, and make a directory for the offset (the server does not):
+
+```sh
+unzip debezium-connector-horus-*-plugin.zip -d connectors
+echo 'EXTRA_CLASS_PATH="$EXTRA_CONNECTOR_DIR/*:"' > connectors/debezium-connector-horus/extra_class_path.sh
+mkdir -p data
+```
+
+(Its jar alone in `lib` is not enough: the server's Protobuf may be older than the one it needs.) In
+`config/application.properties`, the connector's properties come after `debezium.source.`:
+
+```properties
+debezium.source.connector.class=io.github.horusdb.debezium.HorusConnector
+debezium.source.topic.prefix=prod
+debezium.source.database.hostname=10.0.0.1,10.0.0.2,10.0.0.3
+debezium.source.table.include.list=shop\\..*
+debezium.source.offset.storage.file.filename=data/offsets.dat
+debezium.sink.type=http
+debezium.sink.http.url=http://my-app/changes
+debezium.format.value=json
+debezium.format.value.schemas.enable=false
+```
+
+```sh
+EXTRA_CONNECTOR=horus ./run.sh
+```
+
+- The server is one process, with all the tasks: something has to start it again if it fails.
+- The offset is in that file: keep it on a disk that stays. Without it, the tables are copied again, and rows deleted
+  meanwhile have no `d`.
+- Over HTTP, only the messages' values are sent, not their keys and topics: `source` has the table.
+
 ## Configuration
 
 | Property | Default | |
