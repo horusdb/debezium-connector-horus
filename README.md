@@ -109,6 +109,11 @@ While a table is copied, changes of rows not yet copied may come too. What holds
 highest `ts_us`, of those since the table was last truncated: a row written as that happens may have a lower one than it
 had before.
 
+If a worker stops while tables are copied, or before Kafka Connect has saved that they are (`offset.flush.interval.ms`, a
+minute by default), what is not known to be copied is copied again, as it is then. Changes made in between may be missing:
+the last value of each row still comes, but a row that was sent before and is deleted meanwhile may have no `d`. To be sure
+after that, delete the topics and the connector's offsets, and begin again.
+
 The message of a truncated table has no key, and as `ts_us` the time the connector heard of it, which may be later than
 that of the changes after it: it goes by its place in the topic. With more than one partition, that is not known for the
 rows of the others.

@@ -145,9 +145,10 @@ class KafkaConnectIT {
     @Test
     void missesNothingAsTheWorkerDiesAndTasksChange() throws Exception {
         configure(1);
-        // The first position is saved: without it, the worker would begin again with a copy, which lacks the changes until then.
-        Awaitility.await().atMost(Duration.ofSeconds(60)).until(() -> !connect.request("GET", "/connectors/" + name + "/offsets", null)
-                .body().path("offsets").path(0).path("offset").path("position").isMissingNode());
+        // A position from after the copy is saved: with an earlier one, or none, the worker would copy the table again, which
+        // lacks the changes until then.
+        Awaitility.await().atMost(Duration.ofSeconds(60)).until(() -> connect.request("GET", "/connectors/" + name + "/offsets", null)
+                .body().path("offsets").path(0).path("offset").path("position").asText(), p -> !p.isEmpty() && !p.contains("\"copying\""));
 
         try (Writer writer = new Writer(name + ".t", this::cql)) {
             for (int tasks : new int[]{ 4, 2 }) {
