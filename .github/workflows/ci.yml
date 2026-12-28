@@ -1,5 +1,5 @@
-# The unit tests, those against a cluster of horus's main branch, and the
-# plugin's zip, kept with the run.
+# The unit tests, those against a cluster of horus's main branch, alone and
+# with Kafka Connect, and the plugin's zip, kept with the run.
 name: ci
 
 on:
@@ -44,9 +44,32 @@ jobs:
         java-version: 21
         cache: maven
 
+    # (version.kafka in pom.xml)
+    - id: kafka
+      uses: actions/cache@v4
+      with:
+        path: target/kafka.tgz
+        key: kafka_2.13-4.4.0
+    - if: steps.kafka.outputs.cache-hit != 'true'
+      run: curl -fsSL --retry 3 -o target/kafka.tgz https://archive.apache.org/dist/kafka/4.4.0/kafka_2.13-4.4.0.tgz
+    - run: |
+        echo "$SHA512  target/kafka.tgz" | sha512sum -c
+        mkdir target/kafka
+        tar -xzf target/kafka.tgz -C target/kafka --strip-components=1
+      env:
+        SHA512: f5ceba8a265ab6bb2d68362b1f6859a95e15d60ef92ba83b43fdf065b557dc18e98d6383c15b9977320e25b3a2c8b6f11decb17b0fa6c0f163423793a0eb95cb
+
     - run: mvn -B -ntp verify
       env:
         HORUS_BIN: ${{ github.workspace }}/target/horus-bin
+        KAFKA_HOME: ${{ github.workspace }}/target/kafka
+
+    - uses: actions/upload-artifact@v4
+      if: failure()
+      with:
+        name: kafka-logs
+        path: target/kafka-connect
+        if-no-files-found: ignore
 
     - uses: actions/upload-artifact@v4
       with:

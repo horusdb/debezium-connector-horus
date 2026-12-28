@@ -67,7 +67,8 @@ final class HorusDatabaseSchema extends RelationalDatabaseSchema {
         Map<String, Integer> place = new HashMap<>();
         for (var c : schema.getColumnsList()) {
             boolean required = c.getKind() == Kind.PARTITION_KEY || c.getKind() == Kind.CLUSTERING && !statics;
-            if (c.getKind() == Kind.PARTITION_KEY || c.getKind() == Kind.CLUSTERING) {
+            boolean isKey = c.getKind() == Kind.PARTITION_KEY || c.getKind() == Kind.CLUSTERING;
+            if (isKey) {
                 key.add(c.getName());
             }
             place.put(c.getName(), columns.size());
@@ -75,7 +76,7 @@ final class HorusDatabaseSchema extends RelationalDatabaseSchema {
                     .name(c.getName())
                     .position(columns.size() + 1)
                     .jdbcType(Types.OTHER)
-                    .type(c.getType(), converter.expressionOf(id.schema(), CqlType.parse(c.getType(), userTypes)))
+                    .type(c.getType(), converter.expressionOf(id.schema(), CqlType.parse(c.getType(), userTypes), isKey))
                     .optional(!required)
                     .create());
         }

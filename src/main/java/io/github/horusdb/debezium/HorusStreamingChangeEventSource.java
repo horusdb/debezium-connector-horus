@@ -120,7 +120,7 @@ final class HorusStreamingChangeEventSource implements StreamingChangeEventSourc
             if (ChangeStream.isRefusal(received.error())) {
                 throw refused(received.error());
             }
-            close(s, received.error().getStatus().getCode() + ": " + ChangeStream.describe(received.error()));
+            close(s, ChangeStream.describe(received.error()));
             return;
         }
         handle(s, received.response());

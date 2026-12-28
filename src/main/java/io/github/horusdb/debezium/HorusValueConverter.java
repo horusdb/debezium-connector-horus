@@ -53,7 +53,11 @@ final class HorusValueConverter implements ValueConverterProvider {
     private final SchemaNameAdjuster fieldNames;
     private final String prefix;
     // Debezium asks for the converter of a Column, whose type is a text: these are the types by it.
-    private final Map<String, CqlType> types = new ConcurrentHashMap<>();
+    private final Map<String, ColumnType> types = new ConcurrentHashMap<>();
+
+    /** The type of a column, of a table in the keyspace, and whether it is of the primary key. */
+    private record ColumnType(String keyspace, CqlType type, boolean isKey) {
+    }
 
     HorusValueConverter(HorusConnectorConfig config) {
         this.decimals = config.getDecimalMode();
@@ -64,37 +68,35 @@ final class HorusValueConverter implements ValueConverterProvider {
         this.prefix = config.getLogicalName();
     }
 
-    /** The text that stands for a type, of a table in the keyspace, as a column's type expression. */
-    String expressionOf(String keyspace, CqlType type) {
-        String expression = keyspace + "." + type;
-        types.put(expression, type);
+    /** The text that stands for the type of a column, of a table in the keyspace, as its type expression. */
+    String expressionOf(String keyspace, CqlType type, boolean isKey) {
+        String expression = (isKey ? "key " : "") + keyspace + "." + type;
+        types.put(expression, new ColumnType(keyspace, type, isKey));
         return expression;
     }
 
     @Override
     public SchemaBuilder schemaBuilder(Column column) {
-        return schemaOf(typeOf(column), keyspaceOf(column));
+        ColumnType type = types.get(column.typeExpression());
+        return schemaOf(type.type, type.keyspace);
     }
 
     @Override
     public ValueConverter converter(Column column, Field field) {
-        CqlType type = typeOf(column);
+        ColumnType type = types.get(column.typeExpression());
         return value -> {
-            Object out = convert(type, (JsonNode) value, field.schema());
-            if (out == null && !field.schema().isOptional()) {
-                throw new DebeziumException("A row has an empty value of type " + type + " in the key column " + column.name()
-                        + ", which a message cannot have");
+            JsonNode node = (JsonNode) value;
+            Object out = convert(type.type, node, field.schema());
+            if (out != null || !type.isKey || node == null || node.isNull()) {
+                return out; // (a change of static columns has no clustering columns)
             }
-            return out;
+            // Not null: it would be the key of another row, or of the static columns.
+            if (field.schema().type() == Schema.Type.STRING) {
+                return "";
+            }
+            throw new DebeziumException("A row has an empty value of type " + type.type + " in the key column " + column.name()
+                    + ", which a message cannot have");
         };
-    }
-
-    private CqlType typeOf(Column column) {
-        return types.get(column.typeExpression());
-    }
-
-    private static String keyspaceOf(Column column) {
-        return column.typeExpression().substring(0, column.typeExpression().indexOf('.'));
     }
 
     private SchemaBuilder schemaOf(CqlType type, String keyspace) {
@@ -149,13 +151,13 @@ final class HorusValueConverter implements ValueConverterProvider {
     /** The schema of a map's keys: optional if an empty one, which CQL allows of any type, is no value of the schema. */
     private Schema keySchemaOf(CqlType type, String keyspace) {
         SchemaBuilder schema = schemaOf(type, keyspace);
-        boolean hasEmpty = type.isUserType() || type.isNested() || type.name().equals("blob") || schema.type() == Schema.Type.STRING;
+        boolean hasEmpty = schema.type() == Schema.Type.STRING || !type.isNested() && type.name().equals("blob");
         return hasEmpty ? schema.build() : schema.optional().build();
     }
 
     private Object convert(CqlType type, JsonNode value, Schema schema) {
-        if (value == null || value.isNull()) {
-            return null;
+        if (value == null || value.isNull() || type.isNested() && value.isTextual()) {
+            return null; // (a text for a nested one is "", an empty value)
         }
         if (type.isUserType()) {
             Struct struct = new Struct(schema);
@@ -178,7 +180,7 @@ final class HorusValueConverter implements ValueConverterProvider {
                 CqlType keys = type.args().get(0);
                 for (Map.Entry<String, JsonNode> e : value.properties()) {
                     // Keys are strings in JSON: one that is not a string in itself has its JSON there.
-                    JsonNode key = keys.isNested() ? Json.parse(e.getKey()) : TextNode.valueOf(e.getKey());
+                    JsonNode key = keys.isNested() && !e.getKey().isEmpty() ? Json.parse(e.getKey()) : TextNode.valueOf(e.getKey());
                     map.put(convert(keys, key, schema.keySchema()), convert(type.args().get(1), e.getValue(), schema.valueSchema()));
                 }
                 return map;

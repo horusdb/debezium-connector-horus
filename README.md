@@ -156,3 +156,6 @@ sends nothing at all for a minute, the connector goes on with another one.
 (cd ../horus && go build -o /tmp/horus ./cmd/horus)
 HORUS_BIN=/tmp/horus mvn verify
 ```
+
+With `KAFKA_HOME` too, the folder of an unpacked [Kafka](https://kafka.apache.org/downloads), it also runs the plugin's
+zip in a Kafka Connect worker, and reads the topics. The logs of Kafka are then in `target/kafka-connect`.

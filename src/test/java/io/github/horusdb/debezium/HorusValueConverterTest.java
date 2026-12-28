@@ -33,7 +33,7 @@ class HorusValueConverterTest {
             config.with(options[i], options[i + 1]);
         }
         HorusValueConverter converter = new HorusValueConverter(new HorusConnectorConfig(config.build()));
-        Column column = Column.editor().name("c").type(type, converter.expressionOf("ks", CqlType.parse(type, Map.of("addr", USER)))).create();
+        Column column = Column.editor().name("c").type(type, converter.expressionOf("ks", CqlType.parse(type, Map.of("addr", USER)), false)).create();
         schema = converter.schemaBuilder(column).optional().build();
         Object value = converter.converter(column, new Field("c", 0, schema)).convert(Json.parse(json));
         ConnectSchema.validateValue(schema, value);
@@ -92,6 +92,9 @@ class HorusValueConverterTest {
         assertThat(convert("map<int, int>", "{\"\": 1}")).isEqualTo(java.util.Collections.singletonMap(null, 1));
         assertThat(convert("map<uuid, int>", "{\"\": 1}")).isEqualTo(Map.of("", 1));
         assertThat(schema.keySchema().isOptional()).isFalse();
+        assertThat(convert("map<frozen<tuple<int, int>>, int>", "{\"\": 1}")).isEqualTo(java.util.Collections.singletonMap(null, 1));
+        assertThat(convert("map<frozen<addr>, int>", "{\"\": 1}")).isEqualTo(java.util.Collections.singletonMap(null, 1));
+        assertThat(convert("tuple<int, int>", "\"\"")).isNull();
         assertThatThrownBy(() -> convert("addr", "{\"zip\": 1}")).isInstanceOf(DebeziumException.class).hasMessageContaining("zip");
         assertThat(convert("tuple<int, text>", "[1, null]")).isEqualTo(new Struct(schema).put("field1", 1));
         assertThat(convert("set<frozen<addr>>", "[{\"\\\"Street\\\"\": \"s\", \"nos\": [1]}]"))
