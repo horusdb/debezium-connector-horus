@@ -13,6 +13,8 @@ import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.google.common.net.HostAndPort;
+
 import io.debezium.DebeziumException;
 import io.debezium.pipeline.ErrorHandler;
 import io.debezium.pipeline.EventDispatcher;
@@ -24,6 +26,7 @@ import io.debezium.util.Clock;
 import io.github.horusdb.horus.changestream.v1.Change;
 import io.github.horusdb.horus.changestream.v1.Event;
 import io.github.horusdb.horus.changestream.v1.Operation;
+import io.github.horusdb.horus.changestream.v1.Schema;
 import io.github.horusdb.horus.changestream.v1.StreamResponse;
 import io.github.horusdb.horus.changestream.v1.TableChanges;
 import io.grpc.Status;
@@ -50,7 +53,7 @@ final class HorusStreamingChangeEventSource implements StreamingChangeEventSourc
     private final HorusDatabaseSchema schema;
     private final List<Slice> slices;
     private final Progress progress;
-    private final List<String> hosts;
+    private final List<HostAndPort> hosts;
     private int nextHost;
 
     HorusStreamingChangeEventSource(HorusConnectorConfig config, ChangeStream.Channels channels, EventDispatcher<HorusPartition, TableId> dispatcher,
@@ -103,7 +106,7 @@ final class HorusStreamingChangeEventSource implements StreamingChangeEventSourc
     }
 
     private void open(Slice s, BlockingQueue<ChangeStream.Received> received) {
-        String host = hosts.get(nextHost++ % hosts.size());
+        HostAndPort host = hosts.get(Math.floorMod(nextHost++, hosts.size()));
         LOGGER.info("Reading the changes of slice {}/{} from {}", s.partition.slice() + 1, s.partition.slices(), host);
         s.stream = new ChangeStream(channels.to(host), config, ChangeStream.request(config, s.partition.tokens(), s.offset.position()), received);
     }
@@ -117,7 +120,7 @@ final class HorusStreamingChangeEventSource implements StreamingChangeEventSourc
             if (ChangeStream.isRefusal(received.error())) {
                 throw refused(received.error());
             }
-            close(s, received.error().getStatus().toString());
+            close(s, received.error().getStatus().getCode() + ": " + ChangeStream.describe(received.error()));
             return;
         }
         handle(s, received.response());
@@ -150,7 +153,7 @@ final class HorusStreamingChangeEventSource implements StreamingChangeEventSourc
     }
 
     private static DebeziumException refused(StatusRuntimeException e) {
-        String message = "Horus refuses the change stream: " + e.getStatus().getDescription();
+        String message = "Horus refuses the change stream: " + ChangeStream.describe(e);
         if (e.getStatus().getCode() == Status.Code.OUT_OF_RANGE) {
             message += ". Changes may have been missed: delete the connector's offsets, for it to begin with a copy of the tables again (snapshot.mode = initial)";
         }
@@ -161,6 +164,7 @@ final class HorusStreamingChangeEventSource implements StreamingChangeEventSourc
         HorusPartition partition = s.partition;
         HorusOffsetContext offset = s.offset;
         boolean first = offset.position() == null;
+        Change last = lastAlone(response);
         for (TableChanges table : response.getTablesList()) {
             TableId id = new TableId(null, table.getKeyspace(), table.getTable());
             if (!config.tables().isIncluded(id)) {
@@ -169,8 +173,17 @@ final class HorusStreamingChangeEventSource implements StreamingChangeEventSourc
             if (table.hasSchema()) {
                 s.schemas.put(id, table.getSchema());
             }
-            schema.use(id, s.schemas.get(id));
+            if (table.getChangesCount() > 0 || table.getEvent() == Event.TRUNCATED) {
+                Schema definition = s.schemas.get(id);
+                if (definition == null) {
+                    throw new DebeziumException("Horus sent changes of table " + id + " without its definition");
+                }
+                schema.use(id, definition);
+            }
             for (Change change : table.getChangesList()) {
+                if (change == last) {
+                    offset.position(response.getPosition());
+                }
                 offset.change(id, micros(change.getTimestamp()), table.getTransaction().isEmpty() ? null : table.getTransaction(),
                         change.getOperation() == Operation.COPY);
                 dispatcher.dispatchDataChangeEvent(partition, id, new HorusChangeRecordEmitter(partition, offset, clock, config, schema, id, change));
@@ -181,6 +194,9 @@ final class HorusStreamingChangeEventSource implements StreamingChangeEventSourc
             if (table.getEvent() != Event.NONE) {
                 happened(partition, offset, id, table.getEvent(), micros(response.getCurrentTime()));
             }
+            if (table.getEvent() == Event.DROPPED) {
+                s.schemas.remove(id);
+            }
         }
         // All of it was sent on: what follows has the new position.
         offset.position(response.getPosition());
@@ -190,10 +206,33 @@ final class HorusStreamingChangeEventSource implements StreamingChangeEventSourc
         s.ahead = response.getCurrentTime() - ChronoUnit.MICROS.between(Instant.EPOCH, Instant.now());
         // The first position is kept at once: one that starts again without it would miss what changed until then
         // (snapshot.mode = no_data). (Debezium's own timer is one for all the slices.)
-        if (first || System.nanoTime() - s.heartbeatAt >= config.getHeartbeatInterval().toNanos()) {
+        if (!config.getHeartbeatInterval().isZero() && (first || System.nanoTime() - s.heartbeatAt >= config.getHeartbeatInterval().toNanos())) {
             dispatcher.alwaysDispatchHeartbeatEvent(partition, offset);
             s.heartbeatAt = System.nanoTime();
         }
+    }
+
+    /**
+     * The last change of a response if its message can have the new position, as nothing of the response follows it; else
+     * {@code null}. Those of updates and deletes are left out: they may be several messages, such as a tombstone.
+     */
+    private Change lastAlone(StreamResponse response) {
+        if (config.shouldProvideTransactionMetadata()) {
+            return null; // (the end of the transaction follows)
+        }
+        Change last = null;
+        for (TableChanges table : response.getTablesList()) {
+            if (!config.tables().isIncluded(new TableId(null, table.getKeyspace(), table.getTable()))) {
+                continue;
+            }
+            if (table.getEvent() == Event.TRUNCATED) {
+                return null;
+            }
+            if (table.getChangesCount() > 0) {
+                last = table.getChanges(table.getChangesCount() - 1);
+            }
+        }
+        return last != null && (last.getOperation() == Operation.COPY || last.getOperation() == Operation.INSERT) ? last : null;
     }
 
     private void happened(HorusPartition partition, HorusOffsetContext offset, TableId id, Event event, Instant at) throws InterruptedException {

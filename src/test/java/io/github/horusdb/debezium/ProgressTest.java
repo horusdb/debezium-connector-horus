@@ -52,7 +52,12 @@ class ProgressTest {
         b.ahead = 500_000;
         assertThat(progress.isCopying()).isTrue();
         assertThat(progress.copiedPercent()).isEqualTo(Map.of("ks.t", 75.0, "ks.gone", 100.0));
+        assertThat(progress.behindMillis(6_000_000)).isEqualTo(-1); // a part has yet to be copied, and a table to begin
+        Position.Part gone = part("gone", 7, range(min, -1, 1_000, false, ""));
+        a.offset.position(position(part("t", 0, range(min, -1, 5_000_000, true, "")), gone));
         assertThat(progress.behindMillis(6_000_000)).isEqualTo(2_500);
+        b.offset.position(null);
+        assertThat(progress.behindMillis(6_000_000)).isEqualTo(-1); // one received nothing
         b.offset.position(position(part("t", 0, Position.Range.newBuilder().setCopying(true).build())));
         a.offset.position(position());
         assertThat(progress.copiedPercent()).isEqualTo(Map.of("ks.t", 0.0));

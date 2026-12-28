@@ -13,6 +13,8 @@ import org.apache.kafka.common.config.ConfigDef;
 import org.apache.kafka.common.config.ConfigValue;
 import org.apache.kafka.connect.connector.Task;
 
+import com.google.common.net.HostAndPort;
+
 import io.debezium.config.Configuration;
 import io.debezium.connector.common.RelationalBaseSourceConnector;
 import io.github.horusdb.horus.changestream.v1.Start;
@@ -71,14 +73,25 @@ public final class HorusConnector extends RelationalBaseSourceConnector {
             results.get(cert ? HorusConnectorConfig.TLS_KEY.name() : HorusConnectorConfig.TLS_CERT.name())
                     .addErrorMessage("The client certificate and its key are needed both, or neither");
         }
-        int tasks = config.getInteger(TASKS_MAX, 1);
-        if (tasks > 1 && results.values().stream().allMatch(v -> v.errorMessages().isEmpty())) {
+        if (HorusConnectorConfig.includesNothing(config)) {
+            results.get(HorusConnectorConfig.TABLE_INCLUDE_LIST.name()).addErrorMessage("It has no expression: leave it out to have all tables");
+        }
+        if (severalTasks(config) && results.values().stream().allMatch(v -> v.errorMessages().isEmpty())) {
             String reason = new HorusConnectorConfig(config).onlyOneTask();
             if (reason != null) {
                 results.computeIfAbsent(TASKS_MAX, ConfigValue::new).addErrorMessage(reason);
             }
         }
         return results;
+    }
+
+    private static boolean severalTasks(Configuration config) {
+        try {
+            return config.getInteger(TASKS_MAX, 1) > 1;
+        }
+        catch (NumberFormatException e) {
+            return false; // (Kafka Connect refuses it)
+        }
     }
 
     /** Asks a node for the stream, which it refuses if the user or the tables are wrong. */
@@ -92,7 +105,7 @@ public final class HorusConnector extends RelationalBaseSourceConnector {
                     .setStart(Start.START_LATEST).build();
             Duration wait = config.getConnectionValidationTimeout().dividedBy(config.hosts().size());
             String problem = "";
-            for (String host : config.hosts()) {
+            for (HostAndPort host : config.hosts()) {
                 BlockingQueue<ChangeStream.Received> received = new LinkedBlockingQueue<>();
                 ChangeStream.Received first;
                 try (ChangeStream stream = new ChangeStream(channels.to(host), config, request, received)) {
@@ -106,7 +119,7 @@ public final class HorusConnector extends RelationalBaseSourceConnector {
                 }
                 else {
                     StatusRuntimeException e = first.error();
-                    problem = host + ": " + e.getStatus().getDescription() + (e.getCause() == null ? "" : ": " + e.getCause().getMessage());
+                    problem = host + ": " + ChangeStream.describe(e);
                     if (ChangeStream.isRefusal(e)) {
                         break;
                     }

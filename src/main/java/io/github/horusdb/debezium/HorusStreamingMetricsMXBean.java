@@ -9,7 +9,7 @@ public interface HorusStreamingMetricsMXBean extends StreamingChangeEventSourceM
 
     /**
      * How long ago everything was read: every change made before then was received. A few seconds if nothing changes; it
-     * grows if nothing is received, and while a table is copied. -1 before the first response.
+     * grows if nothing is received. -1 while it is not known: before the first response, and until all parts of a copy began.
      */
     long getMilliSecondsBehindEverything();
 

@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 
 import io.debezium.pipeline.monitor.OffsetActivityMonitor;
 import io.debezium.pipeline.monitor.StaleOffsetsResult;
@@ -30,15 +31,17 @@ final class Progress implements OffsetActivityMonitor<HorusPartition, HorusOffse
 
     /**
      * How long ago everything was read, in milliseconds: every change made before has been. It grows if nothing is
-     * received, and while a table is copied. -1 if nothing was read yet.
+     * received. -1 while that is not known: before the first response of a slice, and until all parts of a copy began.
      */
     long behindMillis(long nowMicros) {
         long out = -1;
         for (Slice s : slices) {
-            long timestamp = lowest(s.offset.position(), r -> true);
-            if (timestamp > 0) {
-                out = Math.max(out, Math.max(0, nowMicros + s.ahead - timestamp) / 1_000);
+            Position position = s.offset.position();
+            long timestamp = lowest(position, r -> true);
+            if (timestamp == 0 || ranges(position).anyMatch(r -> r.getTimestamp() == 0)) {
+                return -1;
             }
+            out = Math.max(out, Math.max(0, nowMicros + s.ahead - timestamp) / 1_000);
         }
         return out;
     }
@@ -119,22 +122,16 @@ final class Progress implements OffsetActivityMonitor<HorusPartition, HorusOffse
 
     /** The lowest timestamp of the ranges, 0 if there is none. */
     private static long lowest(Position position, Predicate<Position.Range> which) {
-        long out = 0;
-        if (position == null) {
-            return out;
-        }
-        for (Position.Part part : position.getPartsList()) {
-            // (A table that was dropped stays where its changes ended.)
-            if (part.getTablesCount() > 0 && part.getTablesList().stream().allMatch(t -> t.getEndEpoch() > 0)) {
-                continue;
-            }
-            for (Position.Range r : part.getRangesList()) {
-                if (r.getTimestamp() > 0 && which.test(r)) {
-                    out = out == 0 ? r.getTimestamp() : Math.min(out, r.getTimestamp());
-                }
-            }
-        }
-        return out;
+        return ranges(position).filter(which).mapToLong(Position.Range::getTimestamp).filter(t -> t > 0).min().orElse(0);
+    }
+
+    /** The ranges of the tables, but for those that were dropped: they stay where their changes ended. */
+    private static Stream<Position.Range> ranges(Position position) {
+        return position == null ? Stream.empty()
+                : position.getPartsList().stream()
+                        .filter(p -> p.getTablesCount() == 0 || p.getTablesList().stream().anyMatch(t -> t.getEndEpoch() == 0))
+                        // (One with no range has yet to begin.)
+                        .flatMap(p -> p.getRangesCount() == 0 ? Stream.of(Position.Range.getDefaultInstance()) : p.getRangesList().stream());
     }
 
     private static List<Position.Range> copying(Position position) {
