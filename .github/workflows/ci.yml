@@ -1,4 +1,4 @@
-# The unit tests, those against a cluster of horus's main branch, alone and
+# The unit tests, those against a cluster of horus's latest image, alone and
 # with Kafka Connect, and the plugin's zip, kept with the run.
 name: ci
 
@@ -22,21 +22,21 @@ jobs:
     steps:
     - uses: actions/checkout@v4
 
-    - uses: actions/checkout@v4
-      with:
-        repository: horusdb/horus
-        path: target/horus
-
-    - uses: actions/setup-go@v5
-      with:
-        go-version-file: target/horus/go.mod
-        cache-dependency-path: target/horus/go.sum
-
-    - run: go build -o ../horus-bin ./cmd/horus
-      working-directory: target/horus
+    # The tests run horus's binary by itself, to kill nodes one by one.
+    - run: |
+        docker pull -q "$IMAGE"
+        container=$(docker create "$IMAGE")
+        mkdir -p target
+        docker cp "$container:/usr/local/bin/horus" target/horus
+        docker rm "$container"
+        revision=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE")
+        echo "horus $revision"
+        curl -fsSL --retry 3 -o target/changestream.proto "https://raw.githubusercontent.com/horusdb/horus/$revision/changestream/changestream.proto"
+      env:
+        IMAGE: ghcr.io/horusdb/horus:latest
 
     # The connector's copy of the protocol is horus's.
-    - run: diff target/horus/changestream/changestream.proto src/main/proto/changestream.proto
+    - run: diff target/changestream.proto src/main/proto/changestream.proto
 
     - uses: actions/setup-java@v4
       with:
@@ -61,7 +61,7 @@ jobs:
 
     - run: mvn -B -ntp verify
       env:
-        HORUS_BIN: ${{ github.workspace }}/target/horus-bin
+        HORUS_BIN: ${{ github.workspace }}/target/horus
         KAFKA_HOME: ${{ github.workspace }}/target/kafka
 
     - uses: actions/upload-artifact@v4
