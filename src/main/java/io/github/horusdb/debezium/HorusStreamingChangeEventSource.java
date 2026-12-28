@@ -214,7 +214,7 @@ final class HorusStreamingChangeEventSource implements StreamingChangeEventSourc
 
     /**
      * The last change of a response if its message can have the new position, as nothing of the response follows it; else
-     * {@code null}. Those of updates and deletes are left out: they may be several messages, such as a tombstone.
+     * {@code null}. Those of deletes, which may be several messages, such as a tombstone, and of updates are left out.
      */
     private Change lastAlone(StreamResponse response) {
         if (config.shouldProvideTransactionMetadata()) {
@@ -232,7 +232,10 @@ final class HorusStreamingChangeEventSource implements StreamingChangeEventSourc
                 last = table.getChanges(table.getChangesCount() - 1);
             }
         }
-        return last != null && (last.getOperation() == Operation.COPY || last.getOperation() == Operation.INSERT) ? last : null;
+        return last != null && switch (last.getOperation()) {
+            case COPY, INSERT, WRITE -> true;
+            default -> false;
+        } ? last : null;
     }
 
     private void happened(HorusPartition partition, HorusOffsetContext offset, TableId id, Event event, Instant at) throws InterruptedException {

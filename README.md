@@ -134,7 +134,15 @@ They are Debezium's: a key with the primary key, and a value with `before`, `aft
 | `c`, `u`, `d` | An insert, update or delete |
 | `t` | The table was truncated; see `skipped.operations` |
 
-`before` and `after` are whole rows. A change of static columns has a message of its own, with the partition key and the
+`before` and `after` are whole rows, but Horus does not read what was there before for two kinds of statements, as they are
+faster without:
+
+| Statement | `op` | `before` |
+|---|---|---|
+| An `INSERT` of all the columns | `u`, also if the row is new | `null` |
+| A `DELETE` of a row by its whole primary key | `d`, also if there was no such row | the primary key, with nulls for the others |
+
+A change of static columns has a message of its own, with the partition key and the
 static columns only; those of rows do not have them.
 
 `source` has the `keyspace`, the `table`, the `transaction` (with `provide.transaction.metadata`), and the time of the
