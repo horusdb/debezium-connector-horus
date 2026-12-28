@@ -3,8 +3,8 @@
 # (.github/workflows/kind.yml): creates a kind cluster, with Horus by its
 # operator, and Kafka and two workers of Kafka Connect that have the connector's
 # zip by Strimzi's, and runs KindIT. Needs docker, kind, kubectl, a JDK and
-# Maven. Images that docker has already are not pulled or built again. Settings,
-# from the environment:
+# Maven. Images that docker has already are not pulled again. Settings, from
+# the environment:
 #
 #   KEEP_CLUSTER  set: keep the kind cluster at the end; the next run uses it
 #   MAVEN_ARGS    more arguments for Maven (Maven's own setting)
@@ -15,8 +15,7 @@ set -euo pipefail
 STRIMZI=1.4.0 # (one that has version.kafka of pom.xml)
 KAFKA_IMAGE=quay.io/strimzi/kafka:$STRIMZI-kafka-4.4.0
 CONNECT_IMAGE=connect-horus:e2e
-OPERATOR_IMAGE=ghcr.io/horusdb/horus-operator:latest # (built here: a login is needed to pull it)
-IMAGES=("$KAFKA_IMAGE" "quay.io/strimzi/operator:$STRIMZI" ghcr.io/horusdb/horus:latest)
+IMAGES=("$KAFKA_IMAGE" "quay.io/strimzi/operator:$STRIMZI" ghcr.io/horusdb/horus:latest ghcr.io/horusdb/horus-operator:latest)
 CLUSTER=debezium-connector-horus
 
 cd "$(dirname "$0")/.."
@@ -45,8 +44,6 @@ mkdir -p target/kind/plugins
 for image in "${IMAGES[@]}"; do
   docker image inspect "$image" > /dev/null 2>&1 || docker pull -q "$image"
 done
-docker image inspect "$OPERATOR_IMAGE" > /dev/null 2>&1 \
-  || docker build -q -t "$OPERATOR_IMAGE" https://github.com/horusdb/horus-operator.git#main
 docker build -q -t "$CONNECT_IMAGE" --build-arg KAFKA_IMAGE="$KAFKA_IMAGE" -f kind/Dockerfile target/kind/plugins
 
 export KUBECONFIG=$PWD/target/kind/kubeconfig
@@ -59,7 +56,7 @@ kind get kubeconfig --name "$CLUSTER" > "$KUBECONFIG"
 
 log "loading the images"
 # (Of this platform only: kind load docker-image fails on images of several.)
-for image in "${IMAGES[@]}" "$OPERATOR_IMAGE" "$CONNECT_IMAGE"; do
+for image in "${IMAGES[@]}" "$CONNECT_IMAGE"; do
   docker save --platform "linux/$(docker version -f '{{.Server.Arch}}')" "$image" -o target/kind/image.tar
   kind load image-archive --name "$CLUSTER" target/kind/image.tar
 done
