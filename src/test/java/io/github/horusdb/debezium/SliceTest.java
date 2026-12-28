@@ -40,6 +40,13 @@ class SliceTest {
         }
     }
 
+    /** Kafka Connect finds an offset by the bytes of its partition, which other JVMs wrote. */
+    @Test
+    void partitionsHaveTheirKeysInOneOrder() {
+        assertThat(new HorusPartition("h", 1, 4).getSourcePartition().toString()).isEqualTo("{server=h, slice=2/4}");
+        assertThat(new HorusPartition("h", 0, 1).getSourcePartition().toString()).isEqualTo("{server=h}");
+    }
+
     @Test
     void tasksShareTheSlices() {
         for (int tasks = 1; tasks <= HorusPartition.MAX_SLICES; tasks++) {
