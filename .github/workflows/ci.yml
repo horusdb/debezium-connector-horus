@@ -1,3 +1,6 @@
+# Copyright 2026 horusdb
+# SPDX-License-Identifier: Apache-2.0
+
 # The unit tests, those against a cluster of horus's latest image, alone and
 # with Kafka Connect, and the plugin's zip, kept with the run.
 name: ci

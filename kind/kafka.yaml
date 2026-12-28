@@ -1,3 +1,6 @@
+# Copyright 2026 horusdb
+# SPDX-License-Identifier: Apache-2.0
+
 # A Kafka of one node.
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaNodePool

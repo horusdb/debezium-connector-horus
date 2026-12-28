@@ -1,3 +1,8 @@
+<!--
+Copyright 2026 horusdb
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # Debezium connector for Horus
 
 A Kafka Connect source connector, built on [Debezium](https://debezium.io): it writes every change of a

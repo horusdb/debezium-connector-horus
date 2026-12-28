@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright 2026 horusdb
+# SPDX-License-Identifier: Apache-2.0
+
 # The test on Kubernetes, with Strimzi, as CI runs it
 # (.github/workflows/kind.yml): creates a kind cluster, with Horus by its
 # operator, and Kafka and two workers of Kafka Connect that have the connector's

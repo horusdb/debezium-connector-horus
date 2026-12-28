@@ -1,3 +1,6 @@
+# Copyright 2026 horusdb
+# SPDX-License-Identifier: Apache-2.0
+
 # Horus's operator, of the image that e2e.sh loaded.
 resources:
 - https://github.com/horusdb/horus-operator/config/default?ref=main
