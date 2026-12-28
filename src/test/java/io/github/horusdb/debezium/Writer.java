@@ -43,10 +43,12 @@ final class Writer implements AutoCloseable {
     }
 
     /** Waits until that many more are written. */
-    void await(int more) {
+    void await(int more) throws Exception {
         int enough = count.get() + more;
         Awaitility.await().atMost(Duration.ofSeconds(60)).until(() -> writing.isDone() || count.get() >= enough);
-        assertThat(writing.isDone()).as("the writer failed").isFalse();
+        if (writing.isDone()) {
+            writing.get(); // throws why
+        }
     }
 
     /** Stops, and waits until the messages have each change, those of each row in their order (some of them again after a kill). */

@@ -37,6 +37,7 @@ finish() {
 }
 
 log "building the connector and its image"
+rm -f target/debezium-connector-horus-*-plugin.zip # (of other versions)
 mvn -B -ntp package -DskipTests
 rm -rf target/kind
 mkdir -p target/kind/plugins
