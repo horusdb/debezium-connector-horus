@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.StreamSupport;
 
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -79,19 +80,22 @@ class KindIT {
         return Json.parse(kubectl("", "get", kind, name, "-o", "json"));
     }
 
-    /** Waits for the connector's tasks to run, and returns the pods they are in. */
-    private static List<String> awaitTasks() {
-        return Awaitility.await().atMost(Duration.ofSeconds(180)).pollInterval(Duration.ofSeconds(1)).until(() -> {
+    /** Waits for the connector's tasks to run, in that many workers at least, and returns the pods they are in. */
+    private static List<String> awaitTasks(int workers) {
+        // (A worker may go away, or not answer yet, as it is asked.)
+        return Awaitility.await().atMost(Duration.ofSeconds(180)).pollInterval(Duration.ofSeconds(1)).ignoreExceptions().until(() -> {
             // (The resource's status is only renewed now and then.)
-            JsonNode status = Json.parse(kubectl("", "exec", workers().get(0), "--", "curl", "-s", "localhost:8083/connectors/shop/status"));
+            JsonNode status = Json.parse(kubectl("", "exec", readyWorker(), "--", "curl", "-s", "localhost:8083/connectors/shop/status"));
             return StreamSupport.stream(status.path("tasks").spliterator(), false).filter(t -> t.path("state").asText().equals("RUNNING"))
                     .map(t -> t.path("worker_id").asText().split("[.:]")[0]).toList();
-        }, pods -> pods.size() == 4);
+        }, pods -> pods.size() == 4 && Set.copyOf(pods).size() >= workers);
     }
 
-    private static List<String> workers() throws IOException, InterruptedException {
-        return List.of(kubectl("", "get", "pods", "-l", "strimzi.io/name=connect-connect", "--field-selector", "status.phase=Running",
-                "-o", "jsonpath={.items[?(@.status.containerStatuses[0].ready==true)].metadata.name}").split(" "));
+    private static String readyWorker() throws IOException, InterruptedException {
+        String pods = kubectl("", "get", "pods", "-l", "strimzi.io/name=connect-connect", "--field-selector", "status.phase=Running",
+                "-o", "jsonpath={.items[?(@.status.containerStatuses[0].ready==true)].metadata.name}");
+        assertThat(pods).as("the workers that are ready").isNotBlank();
+        return pods.split(" ")[0];
     }
 
     private static List<ConsumerRecord<String, String>> messages(String table) {
@@ -114,8 +118,8 @@ class KindIT {
         kubectl("", "wait", "kafkaconnector/shop", "--for", "condition=Ready", "--timeout", "120s");
         Awaitility.await().atMost(Duration.ofSeconds(60)).until(() -> messages("stock").size() == 1);
         assertThat(Writer.payload(messages("stock").get(0).value()).get("op").asText()).isEqualTo("r");
-        List<String> pods = awaitTasks();
-        assertThat(pods).as("both workers have tasks").containsAll(workers());
+        // (They may all begin in one worker, before the other has its share.)
+        List<String> pods = awaitTasks(2);
 
         try (Writer writer = new Writer("shop.orders", KindIT::cql)) {
             writer.await(200);
@@ -130,7 +134,7 @@ class KindIT {
             // A worker's tasks go to the other.
             kubectl("", "delete", "pod", pods.get(0), "--grace-period", "0", "--force");
             writer.await(200);
-            awaitTasks();
+            awaitTasks(1);
             writer.await(200);
             writer.awaitIn(() -> messages("orders"));
         }
