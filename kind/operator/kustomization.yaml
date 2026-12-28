@@ -1,0 +1,7 @@
+# Horus's operator, of the image that e2e.sh loaded.
+resources:
+- https://github.com/horusdb/horus-operator/config/default?ref=main
+patches:
+- target: {kind: Deployment, name: horus-operator}
+  patch: |
+    - {op: add, path: /spec/template/spec/containers/0/imagePullPolicy, value: IfNotPresent}

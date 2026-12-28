@@ -37,6 +37,17 @@ mvn package
 
 The changes of `shop.orders` are then in the topic `prod.shop.orders`.
 
+### On Kubernetes
+
+[Strimzi](https://strimzi.io) runs Kafka Connect there. The files in [kind](kind), those of a test, are an example:
+
+- [Dockerfile](kind/Dockerfile): Strimzi's image with the connector, from the folder where its zip is unpacked;
+- [horus.yaml](kind/horus.yaml): with [Horus's operator](https://github.com/horusdb/horus-operator), nodes that serve
+  their change streams, by `extraArgs: ["-change-stream-addr=:9142"]`;
+- [connect.yaml](kind/connect.yaml): the workers, with the image, and the user and password from a secret;
+- [connector.yaml](kind/connector.yaml): the connector. `database.hostname` has the names of Horus's pods, which stay when
+  their addresses change.
+
 ## Configuration
 
 | Property | Default | |
@@ -159,3 +170,6 @@ HORUS_BIN=/tmp/horus mvn verify
 
 With `KAFKA_HOME` too, the folder of an unpacked [Kafka](https://kafka.apache.org/downloads), it also runs the plugin's
 zip in a Kafka Connect worker, and reads the topics. The logs of Kafka are then in `target/kafka-connect`.
+
+[kind/e2e.sh](kind/e2e.sh) runs the connector on Kubernetes, in a [kind](https://kind.sigs.k8s.io) cluster of its own: it
+replaces pods of Horus and of Kafka Connect, and checks that no change is missing.

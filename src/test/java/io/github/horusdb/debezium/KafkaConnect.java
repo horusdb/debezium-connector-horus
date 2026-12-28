@@ -165,9 +165,13 @@ final class KafkaConnect implements AutoCloseable {
 
     /** All messages of a topic, those of each key in their order. */
     List<ConsumerRecord<String, String>> messages(String topic) {
+        return messages("localhost:" + BROKER_PORT, topic);
+    }
+
+    static List<ConsumerRecord<String, String>> messages(String broker, String topic) {
         List<ConsumerRecord<String, String>> out = new ArrayList<>();
         try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(Map.of(
-                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, "localhost:" + BROKER_PORT,
+                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, broker,
                 ConsumerConfig.ALLOW_AUTO_CREATE_TOPICS_CONFIG, false), new StringDeserializer(), new StringDeserializer())) {
             var partitions = consumer.listTopics().getOrDefault(topic, List.of()).stream().map(p -> new TopicPartition(p.topic(), p.partition())).toList();
             consumer.assign(partitions);
