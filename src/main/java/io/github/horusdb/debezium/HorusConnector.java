@@ -16,7 +16,9 @@ import org.apache.kafka.connect.connector.Task;
 import com.google.common.net.HostAndPort;
 
 import io.debezium.config.Configuration;
+import io.debezium.config.Field;
 import io.debezium.connector.common.RelationalBaseSourceConnector;
+import io.debezium.text.ParsingException;
 import io.github.horusdb.horus.changestream.v1.Start;
 import io.github.horusdb.horus.changestream.v1.StreamRequest;
 import io.grpc.StatusRuntimeException;
@@ -67,14 +69,15 @@ public final class HorusConnector extends RelationalBaseSourceConnector {
 
     @Override
     protected Map<String, ConfigValue> validateAllFields(Configuration config) {
-        Map<String, ConfigValue> results = config.validate(HorusConnectorConfig.ALL_FIELDS);
+        Map<String, ConfigValue> results = validateEach(config);
         boolean cert = config.getString(HorusConnectorConfig.TLS_CERT) != null;
         if (cert != (config.getString(HorusConnectorConfig.TLS_KEY) != null)) {
             results.get(cert ? HorusConnectorConfig.TLS_KEY.name() : HorusConnectorConfig.TLS_CERT.name())
                     .addErrorMessage("The client certificate and its key are needed both, or neither");
         }
-        if (HorusConnectorConfig.includesNothing(config)) {
-            results.get(HorusConnectorConfig.TABLE_INCLUDE_LIST.name()).addErrorMessage("It has no expression: leave it out to have all tables");
+        ConfigValue include = results.get(HorusConnectorConfig.TABLE_INCLUDE_LIST.name());
+        if (include.errorMessages().isEmpty() && HorusConnectorConfig.includesNothing(config)) {
+            include.addErrorMessage("It has no expression: leave it out to have all tables");
         }
         if (severalTasks(config) && results.values().stream().allMatch(v -> v.errorMessages().isEmpty())) {
             String reason = new HorusConnectorConfig(config).onlyOneTask();
@@ -82,6 +85,28 @@ public final class HorusConnector extends RelationalBaseSourceConnector {
                 results.computeIfAbsent(TASKS_MAX, ConfigValue::new).addErrorMessage(reason);
             }
         }
+        return results;
+    }
+
+    private static Map<String, ConfigValue> validateEach(Configuration config) {
+        // Debezium does not expect that a list of regular expressions cannot be split, as with a backslash at its end.
+        List<Field> fields = new ArrayList<>();
+        Map<String, ConfigValue> unreadable = new HashMap<>();
+        for (Field field : HorusConnectorConfig.ALL_FIELDS) {
+            try {
+                field.validate(config, (f, value, problem) -> {
+                });
+                fields.add(field);
+            }
+            catch (ParsingException e) {
+                // (Without its value: Kafka Connect wants that of a list as one.)
+                ConfigValue result = new ConfigValue(field.name());
+                result.addErrorMessage(e.getMessage());
+                unreadable.put(field.name(), result);
+            }
+        }
+        Map<String, ConfigValue> results = new HashMap<>(config.validate(Field.setOf(fields)));
+        results.putAll(unreadable);
         return results;
     }
 

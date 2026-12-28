@@ -1,0 +1,29 @@
+# Three nodes of Horus with their change streams, by Horus's operator.
+apiVersion: horus.horusdb.github.io/v1alpha1
+kind: HorusCluster
+metadata:
+  name: horus
+spec:
+  image: ghcr.io/horusdb/horus:latest
+  imagePullPolicy: IfNotPresent
+  config:
+    extraArgs: ["-change-stream-addr=:9142"]
+  datacenters:
+  - name: dc1
+    size: 3
+    racks:
+    - {name: a}
+    storage: {size: 1Gi}
+    pod:
+      allowMultipleNodesPerWorker: true
+---
+# One node, for the test to write to from outside.
+apiVersion: v1
+kind: Service
+metadata:
+  name: horus-external
+spec:
+  type: NodePort
+  selector: {statefulset.kubernetes.io/pod-name: horus-dc1-a-0}
+  ports:
+  - {name: cql, port: 9042, nodePort: 30042}

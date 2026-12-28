@@ -56,6 +56,10 @@ class HorusConnectorConfigTest {
         assertThat(errors(field, field, "")).isEmpty();
         assertThat(errors(field, field, ",")).isNotEmpty();
         assertThat(errors(field, field, " , ")).isNotEmpty();
+        for (String list : List.of(field, "table.exclude.list", "column.exclude.list")) {
+            assertThat(errors(list, list, "ks\\", "tasks.max", "4")).as(list).isNotEmpty(); // the escape of nothing
+            assertThat(errors(list, list, "ks(")).as(list).isNotEmpty();
+        }
     }
 
     @Test

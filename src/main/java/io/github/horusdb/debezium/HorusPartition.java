@@ -1,6 +1,7 @@
 package io.github.horusdb.debezium;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -45,8 +46,14 @@ record HorusPartition(String server, int slice, int slices) implements Partition
         return TokenRange.newBuilder().setFirst(first).setLast(first + size - 1).build();
     }
 
+    /** In one order always (Map.of has another in each JVM): Kafka Connect finds an offset by the bytes of its partition's JSON. */
     @Override
     public Map<String, String> getSourcePartition() {
-        return slices == 1 ? Map.of("server", server) : Map.of("server", server, "slice", (slice + 1) + "/" + slices);
+        Map<String, String> out = new LinkedHashMap<>();
+        out.put("server", server);
+        if (slices > 1) {
+            out.put("slice", (slice + 1) + "/" + slices);
+        }
+        return out;
     }
 }

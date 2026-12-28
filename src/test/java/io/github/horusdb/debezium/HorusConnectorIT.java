@@ -2,6 +2,10 @@ package io.github.horusdb.debezium;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.ByteArrayInputStream;
+import java.io.EOFException;
+import java.io.ObjectInputStream;
+import java.io.StreamCorruptedException;
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
@@ -516,6 +520,27 @@ class HorusConnectorIT {
      * Nodes are killed, and the connector starts again, at times from an older offset (as after a crash), under writes:
      * the messages end up with the table's rows.
      */
+    /**
+     * Copies the offsets, if the engine is not just writing them: it does so in place, and reads a file that was cut off as
+     * no offsets at all, to begin from now on.
+     */
+    private static boolean copyOffsets(Path from, Path to) throws Exception {
+        if (!Files.exists(from)) {
+            return false;
+        }
+        byte[] file = Files.readAllBytes(from);
+        try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(file))) {
+            if (((Map<?, ?>) in.readObject()).isEmpty()) {
+                return false;
+            }
+        }
+        catch (EOFException | StreamCorruptedException e) {
+            return false;
+        }
+        Files.write(to, file);
+        return true;
+    }
+
     private void missesNothing(boolean everyWrite, int... tasks) throws Exception {
         table("t", "p int, c int, v int, PRIMARY KEY (p, c)");
         String topic = "h." + ks + ".t";
@@ -562,8 +587,7 @@ class HorusConnectorIT {
                 cluster.start(round / 2);
             }
             connector.begun(slices);
-            connector.until(() -> Files.exists(offsets));
-            Files.copy(offsets, older, StandardCopyOption.REPLACE_EXISTING);
+            connector.until(() -> copyOffsets(offsets, older));
             Thread.sleep(700);
             connector.close();
             received.addAll(connector.of(topic));

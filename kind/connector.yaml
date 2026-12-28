@@ -1,0 +1,18 @@
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaConnector
+metadata:
+  name: shop
+  labels:
+    strimzi.io/cluster: connect
+spec:
+  class: io.github.horusdb.debezium.HorusConnector
+  tasksMax: 4
+  config:
+    topic.prefix: prod
+    # The pods' names, which stay when their addresses change. (Not that of
+    # horus-dc1-a-0, which the test writes to and does not restart.)
+    database.hostname: horus-dc1-a-1.horus-dc1-all-pods,horus-dc1-a-2.horus-dc1-all-pods
+    database.user: ${env:HORUS_USER}
+    database.password: ${env:HORUS_PASSWORD}
+    table.include.list: shop\..*
+    heartbeat.interval.ms: 500

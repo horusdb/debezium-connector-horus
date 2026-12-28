@@ -1,0 +1,36 @@
+# Two workers of Kafka Connect, of an image with the connector (Dockerfile).
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaConnect
+metadata:
+  name: connect
+  annotations:
+    # The connectors are KafkaConnector resources.
+    strimzi.io/use-connector-resources: "true"
+spec:
+  version: 4.4.0
+  image: connect-horus:e2e
+  replicas: 2
+  bootstrapServers: kafka-kafka-bootstrap:9092
+  groupId: connect
+  configStorageTopic: connect-configs
+  statusStorageTopic: connect-status
+  offsetStorageTopic: connect-offsets
+  config:
+    config.storage.replication.factor: 1
+    status.storage.replication.factor: 1
+    offset.storage.replication.factor: 1
+    offset.flush.interval.ms: 500
+    # The tasks of a worker that is gone go to the other at once.
+    scheduled.rebalance.max.delay.ms: 0
+    # The connectors' ${env:…}
+    config.providers: env
+    config.providers.env.class: org.apache.kafka.common.config.provider.EnvVarConfigProvider
+  template:
+    connectContainer:
+      env:
+      # The user that the operator made.
+      - name: HORUS_USER
+        valueFrom: {secretKeyRef: {name: horus-superuser, key: username}}
+      - name: HORUS_PASSWORD
+        valueFrom: {secretKeyRef: {name: horus-superuser, key: password}}
+  jvmOptions: {-Xms: 512m, -Xmx: 512m}
