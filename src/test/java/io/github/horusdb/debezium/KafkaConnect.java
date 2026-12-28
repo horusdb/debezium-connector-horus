@@ -109,10 +109,7 @@ final class KafkaConnect implements AutoCloseable {
     }
 
     private static void unzipPlugin(Path to) throws IOException {
-        Path zip;
-        try (var files = Files.list(Path.of("target"))) {
-            zip = files.filter(f -> f.getFileName().toString().endsWith("-plugin.zip")).findFirst().orElseThrow();
-        }
+        Path zip = Path.of("target", "debezium-connector-horus-" + Module.version() + "-plugin.zip");
         try (InputStream in = Files.newInputStream(zip); ZipInputStream entries = new ZipInputStream(in)) {
             for (ZipEntry e = entries.getNextEntry(); e != null; e = entries.getNextEntry()) {
                 if (!e.isDirectory()) {

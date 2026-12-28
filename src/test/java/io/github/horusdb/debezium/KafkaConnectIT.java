@@ -90,7 +90,9 @@ class KafkaConnectIT {
         for (int i = 0; i < options.length; i += 2) {
             config.put(options[i], options[i + 1]);
         }
-        return connect.request("PUT", "/connectors/" + name + "/config", config);
+        // (409: the workers are sharing out the tasks, as they do after a start.)
+        return Awaitility.await().atMost(Duration.ofSeconds(60))
+                .until(() -> connect.request("PUT", "/connectors/" + name + "/config", config), r -> r.status() != 409);
     }
 
     private void awaitRunning(int tasks) {
@@ -142,6 +144,7 @@ class KafkaConnectIT {
         for (String[] wrong : new String[][]{
                 { "database.port", "1", "Unable to read the change stream" },
                 { "table.include.list", ",", "It has no expression" },
+                { "table.include.list", "shop\\", "Unterminated escape sequence" },
                 { "provide.transaction.metadata", "true", "there can only be one task" },
         }) {
             KafkaConnect.Response response = configure(2, wrong[0], wrong[1]);
@@ -155,7 +158,9 @@ class KafkaConnectIT {
     @Test
     void missesNothingAsTheWorkerDiesAndTasksChange() throws Exception {
         configure(1);
-        Awaitility.await().atMost(Duration.ofSeconds(60)).until(() -> !connect.messages("__debezium-heartbeat." + name).isEmpty());
+        // The first position is saved: without it, the worker would begin again with a copy, which lacks the changes until then.
+        Awaitility.await().atMost(Duration.ofSeconds(60)).until(() -> !connect.request("GET", "/connectors/" + name + "/offsets", null)
+                .body().path("offsets").path(0).path("offset").path("position").isMissingNode());
 
         Map<Integer, List<Integer>> written = new ConcurrentHashMap<>();
         AtomicInteger count = new AtomicInteger();
