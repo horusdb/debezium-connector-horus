@@ -37,7 +37,7 @@ class HorusConnectorConfigTest {
         for (String good : List.of("a", "a, b:1 ,", "10.0.0.1:9142", "::1", "[::1]:9142")) {
             assertThat(errors(field, field, good)).as(good).isEmpty();
         }
-        for (String bad : List.of("", ",", " , ", ":9142", "a:x", "a:99999", "[::1")) {
+        for (String bad : List.of("", ",", " , ", ":9142", "a:x", "a:0", "a:99999", "[::1")) {
             assertThat(errors(field, field, bad)).as(bad).isNotEmpty();
         }
     }
@@ -80,5 +80,9 @@ class HorusConnectorConfigTest {
         Map.of("ks.t", true, "KS.T", true, "ks2.u1", true, "ks2.u,1", false, "ks.t2", false).forEach((table, matches) -> assertThat(
                 table.matches(new HorusConnectorConfig(configuration("table.include.list", "ks\\.t , ks2\\.u[0-9]{1\\,2},")).match()))
                 .as(table).isEqualTo(matches));
+        // Split as Debezium does: here at a comma after an escaped backslash.
+        HorusConnectorConfig config = new HorusConnectorConfig(configuration("table.include.list", "ks\\.a\\\\,ks\\.b"));
+        assertThat("ks.b".matches(config.match())).isTrue();
+        assertThat(config.tables().isIncluded(new io.debezium.relational.TableId(null, "ks", "b"))).isTrue();
     }
 }

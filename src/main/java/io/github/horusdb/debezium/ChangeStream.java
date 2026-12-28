@@ -154,7 +154,7 @@ final class ChangeStream implements AutoCloseable {
     /** What went wrong. */
     static String describe(StatusRuntimeException e) {
         Status status = e.getStatus();
-        return (status.getDescription() == null ? status.getCode().toString() : status.getDescription())
+        return status.getCode() + (status.getDescription() == null ? "" : ": " + status.getDescription())
                 + (status.getCause() == null ? "" : ": " + status.getCause().getMessage());
     }
 

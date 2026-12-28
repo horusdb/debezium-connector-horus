@@ -28,6 +28,7 @@ import io.debezium.relational.RelationalDatabaseConnectorConfig;
 import io.debezium.relational.Selectors;
 import io.debezium.relational.TableId;
 import io.debezium.relational.Tables.TableFilter;
+import io.debezium.util.Strings;
 
 /** The connector's configuration. A keyspace is a schema to Debezium. */
 public final class HorusConnectorConfig extends RelationalDatabaseConnectorConfig {
@@ -184,7 +185,7 @@ public final class HorusConnectorConfig extends RelationalDatabaseConnectorConfi
     private static List<HostAndPort> hosts(String value, int port) {
         return Arrays.stream(value.split(",")).map(String::trim).filter(h -> !h.isEmpty()).map(h -> {
             HostAndPort host = HostAndPort.fromString(h).withDefaultPort(port);
-            if (host.getHost().isEmpty()) {
+            if (host.getHost().isEmpty() || host.getPort() == 0) {
                 throw new IllegalArgumentException(h);
             }
             return host;
@@ -227,7 +228,8 @@ public final class HorusConnectorConfig extends RelationalDatabaseConnectorConfi
 
     private static List<String> expressions(String list) {
         return list == null ? List.of()
-                : Arrays.stream(list.split("(?<!\\\\),")).map(e -> e.trim().replace("\\,", ",")).filter(e -> !e.isEmpty()).toList();
+                // (As Debezium splits it for tables().)
+                : Arrays.stream(Strings.RegExSplitter.split(list)).filter(e -> !e.isBlank()).toList();
     }
 
     /** Whether table.include.list is set, but to nothing, such as a comma: neither all tables nor none may be meant. */

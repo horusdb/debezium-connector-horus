@@ -71,5 +71,13 @@ class HorusDatabaseSchemaTest {
         assertThat(key("{\"p\": 1, \"c\": \"\"}").get("c")).isEqualTo("");
         assertThatThrownBy(() -> key("{\"p\": \"\", \"c\": \"\"}")).isInstanceOf(DebeziumException.class)
                 .hasMessageContaining("empty value of type int in the key column p");
+        // Nor are they taken for the static columns' row.
+        schema.use(ID, definition("p int PARTITION_KEY", "c uuid CLUSTERING", "s int STATIC"));
+        assertThat(key("{\"p\": 1, \"c\": \"\"}").get("c")).isEqualTo("");
+        assertThat(key("{\"p\": 1, \"s\": 2}").get("c")).isNull();
+        for (String type : new String[]{ "int", "frozen<tuple<int,int>>" }) {
+            schema.use(ID, definition("p int PARTITION_KEY", "c " + type + " CLUSTERING", "s int STATIC"));
+            assertThatThrownBy(() -> key("{\"p\": 1, \"c\": \"\"}")).isInstanceOf(DebeziumException.class).hasMessageContaining("key column c");
+        }
     }
 }
