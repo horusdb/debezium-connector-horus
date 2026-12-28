@@ -1,0 +1,27 @@
+<assembly>
+  <id>plugin</id>
+  <formats>
+    <format>zip</format>
+  </formats>
+  <baseDirectory>${project.artifactId}</baseDirectory>
+  <files>
+    <file>
+      <source>README.md</source>
+    </file>
+    <file>
+      <source>LICENSE</source>
+    </file>
+  </files>
+  <dependencySets>
+    <dependencySet>
+      <scope>runtime</scope>
+      <useProjectArtifact>true</useProjectArtifact>
+      <!-- Kafka Connect has these, and what they need. -->
+      <useTransitiveFiltering>true</useTransitiveFiltering>
+      <excludes>
+        <exclude>org.apache.kafka:*</exclude>
+        <exclude>org.slf4j:*</exclude>
+      </excludes>
+    </dependencySet>
+  </dependencySets>
+</assembly>
