@@ -1,6 +1,6 @@
 # The connector on Kubernetes, in Strimzi's Kafka Connect (kind/e2e.sh), with
-# the images of horus's and horus-operator's main branches: every day, and
-# when a pull request changes it.
+# the main branches of horus and horus-operator: every day, and when a pull
+# request changes it.
 name: kind
 
 on:
