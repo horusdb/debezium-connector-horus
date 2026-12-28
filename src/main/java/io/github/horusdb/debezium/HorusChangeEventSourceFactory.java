@@ -1,3 +1,7 @@
+/*
+ * Copyright 2026 horusdb
+ * SPDX-License-Identifier: Apache-2.0
+ */
 package io.github.horusdb.debezium;
 
 import java.util.List;

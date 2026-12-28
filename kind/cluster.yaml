@@ -1,3 +1,6 @@
+# Copyright 2026 horusdb
+# SPDX-License-Identifier: Apache-2.0
+
 # The kind cluster of the test (e2e.sh), whose node ports are ports of this
 # host: those of a node of Horus (horus.yaml), and of Kafka (kafka.yaml).
 kind: Cluster
