@@ -6,8 +6,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import io.debezium.DebeziumException;
 import io.github.horusdb.horus.changestream.v1.ChangeStreamGrpc;
@@ -16,6 +16,7 @@ import io.github.horusdb.horus.changestream.v1.Start;
 import io.github.horusdb.horus.changestream.v1.StreamRequest;
 import io.github.horusdb.horus.changestream.v1.StreamResponse;
 import io.github.horusdb.horus.changestream.v1.TableRequest;
+import io.github.horusdb.horus.changestream.v1.TokenRange;
 import io.grpc.ChannelCredentials;
 import io.grpc.Grpc;
 import io.grpc.InsecureChannelCredentials;
@@ -29,12 +30,16 @@ import io.grpc.stub.ClientCallStreamObserver;
 import io.grpc.stub.ClientResponseObserver;
 import io.grpc.stub.MetadataUtils;
 
-/** A change stream from one node, until it breaks. */
+/** A change stream from one node, until it breaks. What it receives goes to a queue, which several may share. */
 final class ChangeStream implements AutoCloseable {
 
     /** Makes the connection to a host. */
     interface Channels {
         ManagedChannelBuilder<?> to(String host);
+    }
+
+    /** The next response of a stream, or the error that ended it. */
+    record Received(ChangeStream stream, StreamResponse response, StatusRuntimeException error) {
     }
 
     private static final Metadata.Key<String> AUTHORIZATION = Metadata.Key.of("authorization", Metadata.ASCII_STRING_MARSHALLER);
@@ -43,10 +48,11 @@ final class ChangeStream implements AutoCloseable {
     private static final int AHEAD = 2;
 
     private final ManagedChannel channel;
-    private final BlockingQueue<Object> received = new LinkedBlockingQueue<>(); // responses, then the Throwable that ended them
     private volatile ClientCallStreamObserver<StreamRequest> call;
+    private final AtomicInteger waiting = new AtomicInteger(); // responses not handled yet
+    private volatile long active = System.nanoTime(); // when one was last received, or handled
 
-    ChangeStream(ManagedChannelBuilder<?> connection, HorusConnectorConfig config, StreamRequest request) {
+    ChangeStream(ManagedChannelBuilder<?> connection, HorusConnectorConfig config, StreamRequest request, BlockingQueue<Received> received) {
         this.channel = connection
                 // A node that vanished without closing the connection is found out.
                 .keepAliveTime(15, TimeUnit.SECONDS)
@@ -69,17 +75,19 @@ final class ChangeStream implements AutoCloseable {
 
             @Override
             public void onNext(StreamResponse response) {
-                received.add(response);
+                waiting.incrementAndGet();
+                active = System.nanoTime();
+                received.add(new Received(ChangeStream.this, response, null));
             }
 
             @Override
             public void onError(Throwable error) {
-                received.add(error);
+                received.add(new Received(ChangeStream.this, null, Status.fromThrowable(error).asRuntimeException()));
             }
 
             @Override
             public void onCompleted() {
-                received.add(Status.UNAVAILABLE.withDescription("the node ended the stream").asRuntimeException());
+                onError(Status.UNAVAILABLE.withDescription("the node ended the stream").asRuntimeException());
             }
         });
     }
@@ -111,12 +119,20 @@ final class ChangeStream implements AutoCloseable {
         }
     }
 
-    /** The request for the changes the configuration asks for, from a position, or from the beginning if it is {@code null}. */
-    static StreamRequest request(HorusConnectorConfig config, Position position) {
+    /**
+     * The request for the changes the configuration asks for.
+     *
+     * @param tokens those of the rows, {@code null} for all
+     * @param position where to go on from, {@code null} to begin
+     */
+    static StreamRequest request(HorusConnectorConfig config, TokenRange tokens, Position position) {
         StreamRequest.Builder request = StreamRequest.newBuilder()
                 .addTables(TableRequest.newBuilder().setMatch(config.match()))
                 .setStart(config.getSnapshotMode() == HorusConnectorConfig.SnapshotMode.NO_DATA ? Start.START_LATEST : Start.START_COPY)
                 .setTransactions(config.shouldProvideTransactionMetadata());
+        if (tokens != null) {
+            request.addRanges(tokens);
+        }
         if (position != null) {
             request.setPosition(position);
         }
@@ -133,21 +149,16 @@ final class ChangeStream implements AutoCloseable {
         };
     }
 
-    /**
-     * The next response, {@code null} if there is none for that long.
-     *
-     * @throws StatusRuntimeException if the stream broke
-     */
-    StreamResponse next(Duration wait) throws InterruptedException {
-        Object next = received.poll(wait.toMillis(), TimeUnit.MILLISECONDS);
-        if (next instanceof Throwable error) {
-            received.add(next); // (it stays broken)
-            throw Status.fromThrowable(error).asRuntimeException();
-        }
-        if (next != null) {
-            call.request(1);
-        }
-        return (StreamResponse) next;
+    /** Has the node send another response, for one that was handled. */
+    void handled() {
+        active = System.nanoTime();
+        waiting.decrementAndGet();
+        call.request(1);
+    }
+
+    /** Whether the node has sent nothing for so long, though it could have. */
+    boolean isSilent(Duration time) {
+        return waiting.get() == 0 && System.nanoTime() - active > time.toNanos();
     }
 
     @Override

@@ -30,7 +30,7 @@ final class HorusOffsetContext extends CommonOffsetContext<HorusSourceInfo> {
 
     private final String excluded;
     private final TransactionContext transactions = new TransactionContext();
-    private Position position;
+    private volatile Position position; // (read by the metrics)
     private Map<String, ?> offset; // of position, once asked for
 
     HorusOffsetContext(HorusConnectorConfig config, Position position) {

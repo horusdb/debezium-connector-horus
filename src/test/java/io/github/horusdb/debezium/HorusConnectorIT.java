@@ -149,7 +149,11 @@ class HorusConnectorIT {
 
         /** Waits until the stream has begun, and its position is saved. */
         Connector begun() {
-            until(() -> !of("__debezium-heartbeat.h").isEmpty());
+            return begun(1);
+        }
+
+        Connector begun(int slices) {
+            until(() -> of("__debezium-heartbeat.h").stream().map(SourceRecord::sourcePartition).distinct().count() == slices);
             return this;
         }
 
@@ -158,7 +162,9 @@ class HorusConnectorIT {
             if (executor.isShutdown()) {
                 return;
             }
-            engine.close();
+            if (failure == null) { // (it closes by itself otherwise)
+                engine.close();
+            }
             executor.shutdown();
             assertThat(executor.awaitTermination(30, TimeUnit.SECONDS)).isTrue();
         }
@@ -293,6 +299,91 @@ class HorusConnectorIT {
         assertThat(texts(connector.await("h." + ks + ".later", 1))).containsExactly("c Struct{p=5} null Struct{p=5}");
     }
 
+    /** Several streams of a table, each with its definition of it, and what the metrics say of them. */
+    @Test
+    void manyTasks() throws Exception {
+        options.put("tasks.max", "3");
+        table("t", "p int PRIMARY KEY, v int");
+        for (int p = 0; p < 50; p++) {
+            cql("INSERT INTO %s.t (p, v) VALUES (" + p + ", 0)");
+        }
+        String topic = "h." + ks + ".t";
+        start().begun(4).await(topic, 50);
+        assertThat(connector.of(topic).stream().map(SourceRecord::sourcePartition).distinct()).hasSize(4);
+        ExecutorService writer = Executors.newSingleThreadExecutor();
+        AtomicInteger written = new AtomicInteger();
+        var writing = writer.submit(() -> {
+            for (int p = 0; p < 400; p++) {
+                cql("UPDATE %s.t SET v = " + p + " WHERE p = " + p % 50);
+                written.incrementAndGet();
+            }
+        });
+        for (int i = 1; i <= 3; i++) {
+            int n = i * 100;
+            connector.until(() -> written.get() >= n);
+            cql(i == 2 ? "ALTER TABLE %s.t DROP w1" : "ALTER TABLE %s.t ADD w" + i + " text");
+        }
+        writing.get(60, TimeUnit.SECONDS);
+        writer.shutdown();
+        List<SourceRecord> changes = connector.await(topic, 450).subList(50, 450);
+        Map<Object, List<Integer>> perRow = new HashMap<>();
+        changes.forEach(r -> perRow.computeIfAbsent(((Struct) r.key()).get("p"), p -> new ArrayList<>()).add(value(r).orElseThrow()));
+        perRow.forEach((p, values) -> assertThat(values).isSorted().hasSize(8));
+
+        long rows = 0;
+        for (int task = 0; task < 3; task++) {
+            assertThat(metric(task, "Copying")).isEqualTo(false);
+            assertThat((Long) metric(task, "MilliSecondsBehindEverything")).isBetween(0L, 30_000L);
+            assertThat(((javax.management.openmbean.TabularData) metric(task, "CopiedPercent")).get(new Object[]{ ks + ".t" }).get("value")).isEqualTo(100.0);
+            rows += (Long) ((javax.management.openmbean.TabularData) metric(task, "CopiedRows")).get(new Object[]{ ks + ".t" }).get("value");
+        }
+        assertThat(rows).isEqualTo(50);
+
+        // What needs a single stream is refused, also once there is one task again.
+        connector.close();
+        options.put("skipped.operations", "none");
+        Connector refused = start();
+        Awaitility.await().until(() -> refused.failure != null);
+        assertThat(refused.failure).hasMessageContaining("there can only be one task");
+        options.put("tasks.max", "1");
+        Connector refusedToo = start();
+        Awaitility.await().until(() -> refusedToo.failure != null);
+        assertThat(refusedToo.failure).hasStackTraceContaining("delete its offsets");
+        connector = null;
+    }
+
+    /** Without a quorum, nothing moves on: that is in the log and the metrics, and it goes on once there is one again. */
+    @Test
+    void stuck() throws Exception {
+        options.put("internal.offset.activity.monitor.interval.ms", "8000");
+        options.put("database.hostname", HorusCluster.host(0));
+        table("t", "p int PRIMARY KEY");
+        start().begun();
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger("io.debezium.pipeline.monitor");
+        var log = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        log.start();
+        logger.addAppender(log);
+        cluster.kill(1);
+        cluster.kill(2);
+        try {
+            connector.until(() -> List.copyOf(log.list).stream().anyMatch(e -> e.getFormattedMessage().contains("The change stream is stuck")));
+            assertThat((Long) metric(0, "MilliSecondsBehindEverything")).isGreaterThan(7_000);
+        }
+        finally {
+            logger.detachAppender(log);
+            cluster.start(1);
+            cluster.start(2);
+        }
+        connector.awaitThat(() -> cql("INSERT INTO %s.t (p) VALUES (1)"));
+        connector.until(() -> !connector.of("h." + ks + ".t").isEmpty());
+        connector.until(() -> (Long) metric(0, "MilliSecondsBehindEverything") < 7_000);
+    }
+
+    private static Object metric(int task, String name) throws Exception {
+        return java.lang.management.ManagementFactory.getPlatformMBeanServer().getAttribute(
+                new javax.management.ObjectName("debezium.horus:type=connector-metrics,context=streaming,server=h,task=" + task), name);
+    }
+
     /** Without a copy, and nothing sent yet: what changes while the connector is away is not missed. */
     @Test
     void noData() throws Exception {
@@ -374,25 +465,39 @@ class HorusConnectorIT {
     @Test
     void missesNoChange() throws Exception {
         options.put("snapshot.mode", "no_data");
-        missesNothing(true);
+        missesNothing(true, 1);
     }
 
     /** (A write from before the copy may have been overwritten by then: only the rows are compared.) */
     @Test
     void missesNoCopiedRow() throws Exception {
-        missesNothing(false);
+        missesNothing(false, 1);
+    }
+
+    /** The slices are split when there are more tasks, and shared by fewer. */
+    @Test
+    void missesNoChangeAsTasksChange() throws Exception {
+        options.put("snapshot.mode", "no_data");
+        missesNothing(true, 1, 4, 2, 3, 8, 1);
+    }
+
+    @Test
+    void missesNoCopiedRowAsTasksChange() throws Exception {
+        missesNothing(false, 2, 8);
     }
 
     /**
      * Nodes are killed, and the connector starts again, at times from an older offset (as after a crash), under writes:
      * the messages end up with the table's rows.
      */
-    private void missesNothing(boolean everyWrite) throws Exception {
+    private void missesNothing(boolean everyWrite, int... tasks) throws Exception {
         table("t", "p int, c int, v int, PRIMARY KEY (p, c)");
         String topic = "h." + ks + ".t";
         if (everyWrite) {
-            start().begun();
+            options.put("tasks.max", String.valueOf(tasks[0]));
+            start().begun(tasks[0]);
         }
+        int slices = 1;
         AtomicBoolean done = new AtomicBoolean();
         AtomicInteger value = new AtomicInteger();
         Set<Integer> acknowledged = ConcurrentHashMap.newKeySet();
@@ -420,13 +525,17 @@ class HorusConnectorIT {
         Path offsets = dir.resolve(ks + ".offsets");
         Path older = dir.resolve(ks + ".older");
         for (int round = 0; round < 6; round++) {
+            options.put("tasks.max", String.valueOf(tasks[round % tasks.length]));
+            while (slices < tasks[round % tasks.length]) {
+                slices *= 2;
+            }
             start();
             if (round % 2 == 0) {
                 cluster.kill(round / 2);
                 Thread.sleep(700);
                 cluster.start(round / 2);
             }
-            connector.begun();
+            connector.begun(slices);
             connector.until(() -> Files.exists(offsets));
             Files.copy(offsets, older, StandardCopyOption.REPLACE_EXISTING);
             Thread.sleep(700);

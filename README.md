@@ -62,6 +62,21 @@ that are not about one database, such as `column.exclude.list`, `tombstones.on.d
 
 A table that the filters let in later begins as a new one does, and the others go on from where they were.
 
+## Tasks
+
+With `tasks.max` greater than 1, the tasks share the tokens, so each reads the changes of a part of the rows of every
+table. The tokens are cut in 1, 2, 4 … 64 equal slices, the first number that is enough for the tasks: use one of these
+numbers, for all to have as much to do.
+
+`tasks.max` can be changed at any time, and no table is copied again for it. For more tasks, slices are cut in two and
+go on from where they were; with fewer, a task reads several.
+
+Two things need all the changes in one stream, and are refused with more than one task, or once there were more:
+
+- `provide.transaction.metadata`: a transaction may change rows that different tasks read;
+- the messages of truncated tables (`skipped.operations` without `t`): a task may already send rows from after it when
+  another has not sent those from before.
+
 ## Messages
 
 They are Debezium's: a key with the primary key, and a value with `before`, `after`, `source`, `op` and `ts_ms`.
@@ -89,7 +104,7 @@ rows of the others.
 No message is sent when a table is dropped, or stops capturing its changes: that is in the log.
 
 If the connector is stopped for longer than Horus keeps the changes, it fails with the message that changes may have been
-missed. Delete its offset to have it begin again with a copy.
+missed. Delete its offsets to have it begin again with a copy.
 
 ### Types
 
@@ -109,9 +124,26 @@ missed. Delete its offset to have it begin again with a copy.
 | `tuple` | `STRUCT` of `field1`, `field2`, … |
 | user-defined type | `STRUCT` named `<prefix>.<keyspace>.<type>` |
 
+## Metrics
+
+Each task has Debezium's [streaming metrics](https://debezium.io/documentation/reference/stable/connectors/postgresql.html#postgresql-streaming-metrics)
+in JMX, as `debezium.horus:type=connector-metrics,context=streaming,server=<topic.prefix>,task=<task>`, and:
+
+| Attribute | |
+|---|---|
+| `MilliSecondsBehindEverything` | How long ago everything was read: every change made before then has been received. A few seconds while nothing changes. It grows if nothing is received, and while a table is copied. `-1` before the first response |
+| `Copying` | Whether a table is being copied |
+| `CopiedPercent` | How much of each table is copied, by its tokens |
+| `CopiedRows` | How many rows of each table were copied since the task started |
+
+(Debezium's `MilliSecondsBehindSource` is how late the last change was, and stays the same if none comes.)
+
+If the position of a slice has not moved on for 10 minutes, a warning in the log says "The change stream is stuck". Horus
+moves it on every few seconds, also if nothing changes: there may be no quorum of the replicas of some rows. If a node
+sends nothing at all for a minute, the connector goes on with another one.
+
 ## Limits
 
-- One task reads all the changes, whatever `tasks.max` is.
 - Incremental snapshots (Debezium's signals) are not supported.
 
 ## Tests
