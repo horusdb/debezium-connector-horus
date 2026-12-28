@@ -1,0 +1,54 @@
+# The unit tests, those against a cluster of horus's main branch, and the
+# plugin's zip, kept with the run.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v4
+
+    - uses: actions/checkout@v4
+      with:
+        repository: horusdb/horus
+        path: target/horus
+
+    - uses: actions/setup-go@v5
+      with:
+        go-version-file: target/horus/go.mod
+        cache-dependency-path: target/horus/go.sum
+
+    - run: go build -o ../horus-bin ./cmd/horus
+      working-directory: target/horus
+
+    # The connector's copy of the protocol is horus's.
+    - run: diff target/horus/changestream/changestream.proto src/main/proto/changestream.proto
+
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: 21
+        cache: maven
+
+    - run: mvn -B -ntp verify
+      env:
+        HORUS_BIN: ${{ github.workspace }}/target/horus-bin
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: plugin
+        path: target/*-plugin.zip
