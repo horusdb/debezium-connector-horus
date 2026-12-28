@@ -1,8 +1,13 @@
 package io.github.horusdb.debezium;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.kafka.common.config.ConfigDef;
 import org.apache.kafka.common.config.ConfigValue;
@@ -16,6 +21,8 @@ import io.grpc.StatusRuntimeException;
 
 /** Writes the changes of a Horus cluster's tables to Kafka. */
 public final class HorusConnector extends RelationalBaseSourceConnector {
+
+    private static final String TASKS_MAX = "tasks.max";
 
     private Map<String, String> properties;
 
@@ -36,7 +43,15 @@ public final class HorusConnector extends RelationalBaseSourceConnector {
 
     @Override
     public List<Map<String, String>> taskConfigs(int maxTasks) {
-        return List.of(properties); // one stream
+        int tasks = Math.min(maxTasks, HorusPartition.MAX_SLICES);
+        List<Map<String, String>> out = new ArrayList<>();
+        for (int i = 0; i < tasks; i++) {
+            Map<String, String> task = new HashMap<>(properties);
+            task.put(HorusConnectorConfig.TASK, String.valueOf(i));
+            task.put(HorusConnectorConfig.TASKS, String.valueOf(tasks));
+            out.add(task);
+        }
+        return out;
     }
 
     @Override
@@ -56,6 +71,13 @@ public final class HorusConnector extends RelationalBaseSourceConnector {
             results.get(cert ? HorusConnectorConfig.TLS_KEY.name() : HorusConnectorConfig.TLS_CERT.name())
                     .addErrorMessage("The client certificate and its key are needed both, or neither");
         }
+        int tasks = config.getInteger(TASKS_MAX, 1);
+        if (tasks > 1 && results.values().stream().allMatch(v -> v.errorMessages().isEmpty())) {
+            String reason = new HorusConnectorConfig(config).onlyOneTask();
+            if (reason != null) {
+                results.computeIfAbsent(TASKS_MAX, ConfigValue::new).addErrorMessage(reason);
+            }
+        }
         return results;
     }
 
@@ -66,18 +88,24 @@ public final class HorusConnector extends RelationalBaseSourceConnector {
         try {
             HorusConnectorConfig config = new HorusConnectorConfig(configuration);
             ChangeStream.Channels channels = ChangeStream.channels(config);
-            StreamRequest request = ChangeStream.request(config, null).toBuilder()
+            StreamRequest request = ChangeStream.request(config, null, null).toBuilder()
                     .setStart(Start.START_LATEST).build();
             Duration wait = config.getConnectionValidationTimeout().dividedBy(config.hosts().size());
             String problem = "";
             for (String host : config.hosts()) {
-                try (ChangeStream stream = new ChangeStream(channels.to(host), config, request)) {
-                    if (stream.next(wait) != null) {
-                        return;
-                    }
+                BlockingQueue<ChangeStream.Received> received = new LinkedBlockingQueue<>();
+                ChangeStream.Received first;
+                try (ChangeStream stream = new ChangeStream(channels.to(host), config, request, received)) {
+                    first = received.poll(wait.toMillis(), TimeUnit.MILLISECONDS);
+                }
+                if (first == null) {
                     problem = host + " did not answer";
                 }
-                catch (StatusRuntimeException e) {
+                else if (first.response() != null) {
+                    return;
+                }
+                else {
+                    StatusRuntimeException e = first.error();
                     problem = host + ": " + e.getStatus().getDescription() + (e.getCause() == null ? "" : ": " + e.getCause().getMessage());
                     if (ChangeStream.isRefusal(e)) {
                         break;

@@ -17,6 +17,7 @@ import io.debezium.config.Configuration;
 import io.debezium.config.EnumeratedValue;
 import io.debezium.config.Field;
 import io.debezium.connector.SourceInfoStructMaker;
+import io.debezium.data.Envelope.Operation;
 import io.debezium.heartbeat.DatabaseHeartbeatImpl;
 import io.debezium.heartbeat.Heartbeat;
 import io.debezium.jdbc.TemporalPrecisionMode;
@@ -45,6 +46,10 @@ public final class HorusConnectorConfig extends RelationalDatabaseConnectorConfi
             return value;
         }
     }
+
+    // Which task it is, of how many: HorusConnector sets them.
+    static final String TASK = "horus.task";
+    static final String TASKS = "horus.tasks";
 
     static final int DEFAULT_PORT = 9142;
     static final int DEFAULT_HEARTBEAT_INTERVAL_MS = 60_000;
@@ -198,6 +203,26 @@ public final class HorusConnectorConfig extends RelationalDatabaseConnectorConfi
             }
         }
         return "(?i)(?:" + String.join("|", all) + ")";
+    }
+
+    int task() {
+        return getConfig().getInteger(TASK, 0);
+    }
+
+    int tasks() {
+        return getConfig().getInteger(TASKS, 1);
+    }
+
+    /** Why there can only be one task, reading one stream; {@code null} if there can be more. */
+    String onlyOneTask() {
+        if (shouldProvideTransactionMetadata()) {
+            return "With provide.transaction.metadata there can only be one task: a transaction may change rows that others would read";
+        }
+        if (!getSkippedOperations().contains(Operation.TRUNCATE)) {
+            return "To get a message when a table is truncated (skipped.operations) there can only be one task: "
+                    + "another could already be sending the rows from after it";
+        }
+        return null;
     }
 
     List<String> hosts() {

@@ -22,10 +22,12 @@ import io.github.horusdb.horus.changestream.v1.Column.Kind;
 import io.github.horusdb.horus.changestream.v1.Schema;
 import io.github.horusdb.horus.changestream.v1.UserType;
 
-/** The tables as the stream last described them. */
+/** The tables as the streams describe them. */
 final class HorusDatabaseSchema extends RelationalDatabaseSchema {
 
     private final HorusValueConverter converter;
+    /** The definitions in use. */
+    private final Map<TableId, Schema> definitions = new HashMap<>();
     /** The place of each column in a row, by table and name. */
     private final Map<TableId, Map<String, Integer>> places = new HashMap<>();
 
@@ -44,8 +46,15 @@ final class HorusDatabaseSchema extends RelationalDatabaseSchema {
         this.converter = converter;
     }
 
-    /** Takes over the definition of a table that the stream sent. */
-    void apply(TableId id, Schema schema) {
+    /** Has the next rows of a table be read by a definition. */
+    void use(TableId id, Schema schema) {
+        if (!schema.equals(definitions.get(id))) {
+            apply(id, schema);
+            definitions.put(id, schema);
+        }
+    }
+
+    private void apply(TableId id, Schema schema) {
         Map<String, CqlType> userTypes = new HashMap<>();
         for (UserType t : schema.getUserTypesList()) { // (each after those it uses)
             List<CqlType> types = t.getFieldsList().stream().map(f -> CqlType.parse(f.getType(), userTypes)).toList();

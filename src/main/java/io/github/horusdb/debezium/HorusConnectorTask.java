@@ -1,11 +1,12 @@
 package io.github.horusdb.debezium;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 
 import org.apache.kafka.connect.source.SourceRecord;
 
+import io.debezium.DebeziumException;
 import io.debezium.bean.StandardBeanNames;
 import io.debezium.config.CommonConnectorConfig;
 import io.debezium.config.Configuration;
@@ -23,7 +24,6 @@ import io.debezium.pipeline.ChangeEventSourceCoordinator;
 import io.debezium.pipeline.DataChangeEvent;
 import io.debezium.pipeline.ErrorHandler;
 import io.debezium.pipeline.EventDispatcher;
-import io.debezium.pipeline.metrics.DefaultChangeEventSourceMetricsFactory;
 import io.debezium.pipeline.monitor.OffsetActivityMonitorServiceProvider;
 import io.debezium.pipeline.notification.NotificationService;
 import io.debezium.pipeline.spi.Offsets;
@@ -37,7 +37,7 @@ import io.debezium.snapshot.SnapshotterService;
 import io.debezium.spi.topic.TopicNamingStrategy;
 import io.debezium.util.Clock;
 
-/** The connector's one task: it puts Debezium's parts together around the stream. */
+/** One of the connector's tasks: it puts Debezium's parts together around the streams of its slices. */
 public final class HorusConnectorTask extends BaseSourceTask<HorusPartition, HorusOffsetContext> {
 
     private static final String CONTEXT_NAME = "horus-connector-task";
@@ -56,7 +56,7 @@ public final class HorusConnectorTask extends BaseSourceTask<HorusPartition, Hor
     @Override
     public CdcSourceTaskContext<? extends CommonConnectorConfig> preStart(Configuration configuration) {
         config = new HorusConnectorConfig(configuration);
-        context = new CdcSourceTaskContext<>(configuration, config, "0", config.getCustomMetricTags());
+        context = new CdcSourceTaskContext<>(configuration, config, String.valueOf(config.task()), config.getCustomMetricTags());
         return context;
     }
 
@@ -74,7 +74,12 @@ public final class HorusConnectorTask extends BaseSourceTask<HorusPartition, Hor
         config.getBeanRegistry().add(StandardBeanNames.CDC_SOURCE_TASK_CONTEXT, context);
 
         Offsets<HorusPartition, HorusOffsetContext> offsets = getPreviousOffsets(
-                () -> Set.of(new HorusPartition(config.getLogicalName())), new HorusOffsetContext.Loader(config));
+                () -> new HashSet<>(HorusPartition.all(config.getLogicalName())), new HorusOffsetContext.Loader(config));
+        List<Slice> slices = Slice.of(config, offsets.getOffsets()::get);
+        if (slices.get(0).partition.slices() > 1 && config.onlyOneTask() != null) {
+            throw new DebeziumException(config.onlyOneTask() + ". This connector had more: delete its offsets, for it to begin again with one");
+        }
+        Progress progress = new Progress(slices);
 
         queue = new ChangeEventQueue.Builder<DataChangeEvent>()
                 .pollInterval(config.getPollInterval())
@@ -94,11 +99,12 @@ public final class HorusConnectorTask extends BaseSourceTask<HorusPartition, Hor
         NotificationService<HorusPartition, HorusOffsetContext> notifications = new NotificationService<>(
                 getNotificationChannels(), config, SchemaFactory.get(), dispatcher::enqueueNotification);
         HorusStreamingChangeEventSource stream = new HorusStreamingChangeEventSource(
-                config, ChangeStream.channels(config), dispatcher, errorHandler, Clock.system(), schema);
+                config, ChangeStream.channels(config), dispatcher, errorHandler, Clock.system(), schema, slices, progress);
 
         ChangeEventSourceCoordinator<HorusPartition, HorusOffsetContext> coordinator = new ChangeEventSourceCoordinator<>(
-                offsets, errorHandler, HorusConnector.class, config, new HorusChangeEventSourceFactory(stream),
-                new DefaultChangeEventSourceMetricsFactory<>(), dispatcher, schema, null, notifications, services.tryGetService(SnapshotterService.class));
+                // (It only passes one on to the stream, which has all of them.)
+                Offsets.of(slices.get(0).partition, slices.get(0).offset), errorHandler, HorusConnector.class, config, new HorusChangeEventSourceFactory(stream),
+                new HorusMetricsFactory(progress), dispatcher, schema, null, notifications, services.tryGetService(SnapshotterService.class));
         coordinator.start(context, queue, metadata);
         return coordinator;
     }
