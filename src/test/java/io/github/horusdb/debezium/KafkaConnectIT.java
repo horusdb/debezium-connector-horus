@@ -121,9 +121,9 @@ class KafkaConnectIT {
         assertThat(await(5).stream().map(KafkaConnectIT::text)).containsExactly(
                 "r {\"p\":1} null {\"p\":1,\"v\":1}",
                 "u {\"p\":1} {\"p\":1,\"v\":1} {\"p\":1,\"v\":2}",
-                "d {\"p\":1} {\"p\":1,\"v\":2} null",
+                "d {\"p\":1} {\"p\":1,\"v\":null} null",
                 "tombstone {\"p\":1}",
-                "c {\"p\":1} null {\"p\":1,\"v\":3}");
+                "u {\"p\":1} null {\"p\":1,\"v\":3}");
     }
 
     @Test

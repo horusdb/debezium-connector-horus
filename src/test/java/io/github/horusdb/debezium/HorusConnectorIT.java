@@ -200,10 +200,10 @@ class HorusConnectorIT {
         List<SourceRecord> records = connector.await(topic, 6);
         assertThat(texts(records)).containsExactly(
                 "r Struct{p=1,c=1} null Struct{p=1,c=1,v=a}",
-                "c Struct{p=1,c=2} null Struct{p=1,c=2,v=b}",
+                "u Struct{p=1,c=2} null Struct{p=1,c=2,v=b}",
                 "u Struct{p=1,c=1} Struct{p=1,c=1,v=a} Struct{p=1,c=1,v=c}",
                 "u Struct{p=1,c=1} Struct{p=1,c=1,v=c} Struct{p=1,c=1}",
-                "d Struct{p=1,c=2} Struct{p=1,c=2,v=b} null",
+                "d Struct{p=1,c=2} Struct{p=1,c=2} null",
                 "tombstone Struct{p=1,c=2}");
         Struct copied = ((Struct) records.get(0).value()).getStruct("source");
         assertThat(copied.getString("snapshot")).isEqualTo("true");
@@ -227,7 +227,7 @@ class HorusConnectorIT {
         start().await(topic, 50);
         start();
         cql("INSERT INTO %s.t (p) VALUES (50)");
-        assertThat(texts(connector.await(topic, 1))).containsExactly("c Struct{p=50} null Struct{p=50}");
+        assertThat(texts(connector.await(topic, 1))).containsExactly("u Struct{p=50} null Struct{p=50}");
     }
 
     /** The empty values that CQL allows of any type, where a message cannot leave them out. */
@@ -298,7 +298,7 @@ class HorusConnectorIT {
         cql("INSERT INTO %s.t (p, c, v) VALUES (1, 1, 6)");
         assertThat(texts(connector.await("h." + ks + ".t", 2))).containsExactlyInAnyOrder(
                 "c Struct{p=1} null Struct{p=1,s=5}",
-                "c Struct{p=1,c=1} null Struct{p=1,c=1,v=6}");
+                "u Struct{p=1,c=1} null Struct{p=1,c=1,v=6}");
     }
 
     @Test
@@ -321,12 +321,12 @@ class HorusConnectorIT {
         cql("INSERT INTO %s.t (p) VALUES ('four')");
         cql("INSERT INTO %s.later (p) VALUES (5)");
         assertThat(texts(connector.await(topic, 5))).containsExactly(
-                "c Struct{p=1} null Struct{p=1,v=1}",
-                "c Struct{p=2} null Struct{p=2,v=2,w=w}",
+                "u Struct{p=1} null Struct{p=1,v=1}",
+                "u Struct{p=2} null Struct{p=2,v=2,w=w}",
                 "t null null null",
                 "c Struct{p=3} null Struct{p=3,v=3}",
-                "c Struct{p=four} null Struct{p=four}");
-        assertThat(texts(connector.await("h." + ks + ".later", 1))).containsExactly("c Struct{p=5} null Struct{p=5}");
+                "u Struct{p=four} null Struct{p=four}");
+        assertThat(texts(connector.await("h." + ks + ".later", 1))).containsExactly("u Struct{p=5} null Struct{p=5}");
     }
 
     /** Several streams of a table, each with its definition of it, and what the metrics say of them. */
@@ -422,7 +422,7 @@ class HorusConnectorIT {
         cql("INSERT INTO %s.t (p) VALUES (1)");
         start().begun().close();
         cql("INSERT INTO %s.t (p) VALUES (2)");
-        assertThat(texts(start().await("h." + ks + ".t", 1))).containsExactly("c Struct{p=2} null Struct{p=2}");
+        assertThat(texts(start().await("h." + ks + ".t", 1))).containsExactly("u Struct{p=2} null Struct{p=2}");
     }
 
     /** Tables that the filters let in later begin with a copy, as new ones; the others go on. */

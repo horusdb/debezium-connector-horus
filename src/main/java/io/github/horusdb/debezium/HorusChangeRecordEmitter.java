@@ -30,7 +30,8 @@ final class HorusChangeRecordEmitter extends RelationalChangeRecordEmitter<Horus
         }
         return switch (change.getOperation()) {
             case INSERT -> Operation.CREATE;
-            case UPDATE -> Operation.UPDATE;
+            // (WRITE: an insert or an update. As one without what was before, a consumer writes the row either way.)
+            case UPDATE, WRITE -> Operation.UPDATE;
             case DELETE -> Operation.DELETE;
             case COPY -> Operation.READ;
             default -> throw new IllegalArgumentException("Unknown operation: " + change.getOperationValue());
