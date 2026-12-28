@@ -1,6 +1,7 @@
 package io.github.horusdb.debezium;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
@@ -15,6 +16,7 @@ import org.apache.kafka.connect.data.Schema;
 import org.apache.kafka.connect.data.Struct;
 import org.junit.jupiter.api.Test;
 
+import io.debezium.DebeziumException;
 import io.debezium.config.Configuration;
 import io.debezium.relational.Column;
 
@@ -86,6 +88,11 @@ class HorusValueConverterTest {
         assertThat(convert("map<int, boolean>", "{\"1\": true, \"-2\": false}")).isEqualTo(Map.of(1, true, -2, false));
         assertThat(convert("map<timestamp, int>", "{\"1970-01-01 00:00:00.001Z\": 1}")).isEqualTo(Map.of(1L, 1));
         assertThat(convert("map<frozen<list<int>>, text>", "{\"[1, 2]\": \"x\"}")).isEqualTo(Map.of(List.of(1, 2), "x"));
+        // Empty keys, which are not null to CQL.
+        assertThat(convert("map<int, int>", "{\"\": 1}")).isEqualTo(java.util.Collections.singletonMap(null, 1));
+        assertThat(convert("map<uuid, int>", "{\"\": 1}")).isEqualTo(Map.of("", 1));
+        assertThat(schema.keySchema().isOptional()).isFalse();
+        assertThatThrownBy(() -> convert("addr", "{\"zip\": 1}")).isInstanceOf(DebeziumException.class).hasMessageContaining("zip");
         assertThat(convert("tuple<int, text>", "[1, null]")).isEqualTo(new Struct(schema).put("field1", 1));
         assertThat(convert("set<frozen<addr>>", "[{\"\\\"Street\\\"\": \"s\", \"nos\": [1]}]"))
                 .isEqualTo(List.of(new Struct(schema.valueSchema()).put("Street", "s").put("nos", List.of(1))));

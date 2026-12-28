@@ -25,6 +25,7 @@ import org.apache.kafka.connect.data.Struct;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.TextNode;
 
+import io.debezium.DebeziumException;
 import io.debezium.config.CommonConnectorConfig.BinaryHandlingMode;
 import io.debezium.data.Uuid;
 import io.debezium.data.VariableScaleDecimal;
@@ -78,7 +79,14 @@ final class HorusValueConverter implements ValueConverterProvider {
     @Override
     public ValueConverter converter(Column column, Field field) {
         CqlType type = typeOf(column);
-        return value -> convert(type, (JsonNode) value, field.schema());
+        return value -> {
+            Object out = convert(type, (JsonNode) value, field.schema());
+            if (out == null && !field.schema().isOptional()) {
+                throw new DebeziumException("A row has an empty value of type " + type + " in the key column " + column.name()
+                        + ", which a message cannot have");
+            }
+            return out;
+        };
     }
 
     private CqlType typeOf(Column column) {
@@ -125,7 +133,7 @@ final class HorusValueConverter implements ValueConverterProvider {
             case "uuid", "timeuuid" -> Uuid.builder();
             case "blob" -> blobs == BinaryHandlingMode.BYTES ? SchemaBuilder.bytes() : SchemaBuilder.string();
             case "list", "set" -> SchemaBuilder.array(schemaOf(type.args().get(0), keyspace).optional().build());
-            case "map" -> SchemaBuilder.map(schemaOf(type.args().get(0), keyspace).build(), schemaOf(type.args().get(1), keyspace).optional().build());
+            case "map" -> SchemaBuilder.map(keySchemaOf(type.args().get(0), keyspace), schemaOf(type.args().get(1), keyspace).optional().build());
             case "tuple" -> {
                 SchemaBuilder struct = SchemaBuilder.struct();
                 for (int i = 0; i < type.args().size(); i++) {
@@ -138,14 +146,24 @@ final class HorusValueConverter implements ValueConverterProvider {
         };
     }
 
+    /** The schema of a map's keys: optional if an empty one, which CQL allows of any type, is no value of the schema. */
+    private Schema keySchemaOf(CqlType type, String keyspace) {
+        SchemaBuilder schema = schemaOf(type, keyspace);
+        boolean hasEmpty = type.isUserType() || type.isNested() || type.name().equals("blob") || schema.type() == Schema.Type.STRING;
+        return hasEmpty ? schema.build() : schema.optional().build();
+    }
+
     private Object convert(CqlType type, JsonNode value, Schema schema) {
         if (value == null || value.isNull()) {
             return null;
         }
         if (type.isUserType()) {
             Struct struct = new Struct(schema);
-            for (Map.Entry<String, JsonNode> e : (Iterable<Map.Entry<String, JsonNode>>) value::fields) {
+            for (Map.Entry<String, JsonNode> e : value.properties()) {
                 int i = type.fields().indexOf(Json.unquote(e.getKey()));
+                if (i < 0) {
+                    throw new DebeziumException("A value of type " + type.name() + " has a field that its definition lacks: " + e.getKey());
+                }
                 Field field = schema.fields().get(i);
                 struct.put(field, convert(type.args().get(i), e.getValue(), field.schema()));
             }
@@ -158,7 +176,7 @@ final class HorusValueConverter implements ValueConverterProvider {
             case "map":
                 Map<Object, Object> map = new LinkedHashMap<>();
                 CqlType keys = type.args().get(0);
-                for (Map.Entry<String, JsonNode> e : (Iterable<Map.Entry<String, JsonNode>>) value::fields) {
+                for (Map.Entry<String, JsonNode> e : value.properties()) {
                     // Keys are strings in JSON: one that is not a string in itself has its JSON there.
                     JsonNode key = keys.isNested() ? Json.parse(e.getKey()) : TextNode.valueOf(e.getKey());
                     map.put(convert(keys, key, schema.keySchema()), convert(type.args().get(1), e.getValue(), schema.valueSchema()));
@@ -191,7 +209,8 @@ final class HorusValueConverter implements ValueConverterProvider {
                 return blob(value);
         }
         if (value.isEmpty()) {
-            return null; // (an empty value, which CQL allows of any type)
+            // An empty value, which CQL allows of any type.
+            return schema.type() == Schema.Type.STRING && !schema.isOptional() ? "" : null;
         }
         return switch (type) {
             case "boolean" -> Boolean.valueOf(value);

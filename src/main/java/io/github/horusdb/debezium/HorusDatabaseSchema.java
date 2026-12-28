@@ -94,7 +94,7 @@ final class HorusDatabaseSchema extends RelationalDatabaseSchema {
         }
         Map<String, Integer> place = places.get(id);
         Object[] out = new Object[place.size()];
-        for (Map.Entry<String, JsonNode> e : (Iterable<Map.Entry<String, JsonNode>>) Json.parse(json)::fields) {
+        for (Map.Entry<String, JsonNode> e : Json.parse(json).properties()) {
             Integer i = place.get(Json.unquote(e.getKey()));
             if (i == null) {
                 throw new DebeziumException("A row of table " + id + " has a column that its definition lacks: " + e.getKey());

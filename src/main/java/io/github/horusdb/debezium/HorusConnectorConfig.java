@@ -1,15 +1,17 @@
 package io.github.horusdb.debezium;
 
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 import org.apache.kafka.common.config.ConfigDef;
 import org.apache.kafka.common.config.ConfigDef.Importance;
 import org.apache.kafka.common.config.ConfigDef.Type;
 import org.apache.kafka.common.config.ConfigDef.Width;
+
+import com.google.common.net.HostAndPort;
 
 import io.debezium.config.CommonConnectorConfig;
 import io.debezium.config.ConfigDefinition;
@@ -61,7 +63,8 @@ public final class HorusConnectorConfig extends RelationalDatabaseConnectorConfi
             .withWidth(Width.LONG)
             .withImportance(Importance.HIGH)
             .required()
-            .withDescription("The hostnames or IP addresses of nodes, separated by commas. The connector reads from one, and goes on with another if it fails.");
+            .withValidation(HorusConnectorConfig::validateHosts)
+            .withDescription("The hostnames or IP addresses of nodes, separated by commas, with a port (host:port) if it is not database.port. The connector reads from one, and goes on with another if it fails.");
 
     public static final Field PORT = Field.create("database.port")
             .withDisplayName("Port")
@@ -141,10 +144,12 @@ public final class HorusConnectorConfig extends RelationalDatabaseConnectorConfi
 
     static final Field.Set ALL_FIELDS = Field.setOf(CONFIG_DEFINITION.all());
 
+    private final Configuration config;
     private final TableFilter tables;
 
     public HorusConnectorConfig(Configuration config) {
         super(config, null, HorusConnectorConfig::nameOf, -1, ColumnFilterMode.SCHEMA, false);
+        this.config = config;
         this.tables = tableFilter(tableIncludeList(), tableExcludeList());
     }
 
@@ -160,6 +165,30 @@ public final class HorusConnectorConfig extends RelationalDatabaseConnectorConfi
                 .withWidth(Width.LONG)
                 .withImportance(Importance.MEDIUM)
                 .withDescription(description);
+    }
+
+    private static int validateHosts(Configuration config, Field field, Field.ValidationOutput problems) {
+        String value = config.getString(field);
+        try {
+            if (value == null || !hosts(value, DEFAULT_PORT).isEmpty()) {
+                return 0; // (required() is about none)
+            }
+            problems.accept(field, value, "It has no hostname");
+        }
+        catch (IllegalArgumentException e) {
+            problems.accept(field, value, "It must be hostnames or IP addresses, each with or without a port: " + e.getMessage());
+        }
+        return 1;
+    }
+
+    private static List<HostAndPort> hosts(String value, int port) {
+        return Arrays.stream(value.split(",")).map(String::trim).filter(h -> !h.isEmpty()).map(h -> {
+            HostAndPort host = HostAndPort.fromString(h).withDefaultPort(port);
+            if (host.getHost().isEmpty()) {
+                throw new IllegalArgumentException(h);
+            }
+            return host;
+        }).toList();
     }
 
     private static int validateTimePrecisionMode(Configuration config, Field field, Field.ValidationOutput problems) {
@@ -192,25 +221,27 @@ public final class HorusConnectorConfig extends RelationalDatabaseConnectorConfi
      * streamed too, and left out here: there is no expression for "all but these".
      */
     String match() {
-        String include = tableIncludeList();
-        if (include == null || include.isBlank()) {
-            return ".*";
-        }
-        List<String> all = new ArrayList<>();
-        for (String expression : include.split("(?<!\\\\),")) {
-            if (!expression.isBlank()) {
-                all.add("(?:" + expression.trim().replace("\\,", ",") + ")");
-            }
-        }
-        return "(?i)(?:" + String.join("|", all) + ")";
+        List<String> include = expressions(tableIncludeList());
+        return include.isEmpty() ? ".*" : include.stream().collect(Collectors.joining(")|(?:", "(?i)(?:(?:", "))"));
+    }
+
+    private static List<String> expressions(String list) {
+        return list == null ? List.of()
+                : Arrays.stream(list.split("(?<!\\\\),")).map(e -> e.trim().replace("\\,", ",")).filter(e -> !e.isEmpty()).toList();
+    }
+
+    /** Whether table.include.list is set, but to nothing, such as a comma: neither all tables nor none may be meant. */
+    static boolean includesNothing(Configuration config) {
+        String include = config.getString(TABLE_INCLUDE_LIST);
+        return include != null && !include.isEmpty() && expressions(include).isEmpty();
     }
 
     int task() {
-        return getConfig().getInteger(TASK, 0);
+        return config.getInteger(TASK, 0);
     }
 
     int tasks() {
-        return getConfig().getInteger(TASKS, 1);
+        return config.getInteger(TASKS, 1);
     }
 
     /** Why there can only be one task, reading one stream; {@code null} if there can be more. */
@@ -225,29 +256,37 @@ public final class HorusConnectorConfig extends RelationalDatabaseConnectorConfi
         return null;
     }
 
-    List<String> hosts() {
-        return Arrays.stream(getConfig().getString(HOSTNAME).split(",")).map(String::trim).filter(h -> !h.isEmpty()).toList();
-    }
-
-    int port() {
-        return getConfig().getInteger(PORT);
+    List<HostAndPort> hosts() {
+        return hosts(config.getString(HOSTNAME), config.getInteger(PORT));
     }
 
     String user() {
-        return getConfig().getString(USER);
+        return config.getString(USER);
     }
 
     String password() {
-        return getConfig().getString(PASSWORD, "");
+        return config.getString(PASSWORD, "");
     }
 
     boolean tlsEnabled() {
-        return getConfig().getBoolean(TLS_ENABLED);
+        return config.getBoolean(TLS_ENABLED);
+    }
+
+    String tlsCa() {
+        return config.getString(TLS_CA);
+    }
+
+    String tlsCert() {
+        return config.getString(TLS_CERT);
+    }
+
+    String tlsKey() {
+        return config.getString(TLS_KEY);
     }
 
     @Override
     public SnapshotMode getSnapshotMode() {
-        String value = getConfig().getString(SNAPSHOT_MODE);
+        String value = config.getString(SNAPSHOT_MODE);
         return SnapshotMode.NO_DATA.getValue().equalsIgnoreCase(value) ? SnapshotMode.NO_DATA : SnapshotMode.INITIAL;
     }
 
@@ -258,7 +297,7 @@ public final class HorusConnectorConfig extends RelationalDatabaseConnectorConfi
 
     @Override
     public Duration getHeartbeatInterval() {
-        return Duration.ofMillis(getConfig().getLong(HEARTBEAT_INTERVAL.name(), DEFAULT_HEARTBEAT_INTERVAL_MS));
+        return Duration.ofMillis(config.getLong(HEARTBEAT_INTERVAL.name(), DEFAULT_HEARTBEAT_INTERVAL_MS));
     }
 
     @Override

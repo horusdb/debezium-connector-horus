@@ -21,7 +21,8 @@ import io.github.horusdb.horus.changestream.v1.Position;
 
 /**
  * How far the stream is read: the position of the last response all of whose changes were sent on. The changes of the
- * next one have it as their offset, so that a connector that starts again receives again the response it was in.
+ * next one have it as their offset, so that a connector that starts again receives again the response it was in. (The last
+ * of them has the new position, if nothing follows it.)
  */
 final class HorusOffsetContext extends CommonOffsetContext<HorusSourceInfo> {
 

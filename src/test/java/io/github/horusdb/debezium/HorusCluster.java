@@ -15,7 +15,10 @@ import com.datastax.oss.driver.api.core.config.DriverConfigLoader;
 
 import org.awaitility.Awaitility;
 
-/** Horus nodes on 127.0.0.1, 127.0.0.2 and so on, of the binary that HORUS_BIN names. */
+/**
+ * Horus nodes on 127.0.0.1, 127.0.0.2 and so on, of the binary that HORUS_BIN names. (Not on ports of one address: in
+ * system.peers a node is its address. On macOS, first: sudo ifconfig lo0 alias 127.0.0.2, and 127.0.0.3.)
+ */
 final class HorusCluster implements AutoCloseable {
 
     static final int CQL_PORT = 19042;

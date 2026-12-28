@@ -211,6 +211,32 @@ class HorusConnectorIT {
         assertThat(source.getString("table")).isEqualTo("t");
     }
 
+    /** The last message of a response has its position, which is then not only saved by a heartbeat. */
+    @Test
+    void copiesOnceWithoutHeartbeats() throws Exception {
+        options.put("heartbeat.interval.ms", "0");
+        table("t", "p int PRIMARY KEY");
+        for (int p = 0; p < 50; p++) {
+            cql("INSERT INTO %s.t (p) VALUES (" + p + ")");
+        }
+        String topic = "h." + ks + ".t";
+        start().await(topic, 50);
+        start();
+        cql("INSERT INTO %s.t (p) VALUES (50)");
+        assertThat(texts(connector.await(topic, 1))).containsExactly("c Struct{p=50} null Struct{p=50}");
+    }
+
+    /** The empty values that CQL allows of any type, where a message cannot leave them out. */
+    @Test
+    void emptyValues() throws Exception {
+        table("t", "p int, c uuid, m map<int, int>, PRIMARY KEY (p, c)");
+        cql("INSERT INTO %s.t (p, c, m) VALUES (1, blobAsUuid(0x), {blobAsInt(0x): 2})");
+        Struct row = ((Struct) start().await("h." + ks + ".t", 1).get(0).value()).getStruct("after");
+        row.validate();
+        assertThat(row.get("c")).isEqualTo("");
+        assertThat(row.getMap("m")).isEqualTo(java.util.Collections.singletonMap(null, 2));
+    }
+
     /** To the microsecond: it tells a change that comes again from a new one. */
     @Test
     void timestampIsTheWritetime() throws Exception {
@@ -358,7 +384,7 @@ class HorusConnectorIT {
         options.put("internal.offset.activity.monitor.interval.ms", "8000");
         options.put("database.hostname", HorusCluster.host(0));
         table("t", "p int PRIMARY KEY");
-        start().begun();
+        start().begun().until(() -> !(Boolean) metric(0, "Copying"));
         var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger("io.debezium.pipeline.monitor");
         var log = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
         log.start();

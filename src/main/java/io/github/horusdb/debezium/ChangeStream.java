@@ -9,6 +9,8 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import com.google.common.net.HostAndPort;
+
 import io.debezium.DebeziumException;
 import io.github.horusdb.horus.changestream.v1.ChangeStreamGrpc;
 import io.github.horusdb.horus.changestream.v1.Position;
@@ -35,7 +37,7 @@ final class ChangeStream implements AutoCloseable {
 
     /** Makes the connection to a host. */
     interface Channels {
-        ManagedChannelBuilder<?> to(String host);
+        ManagedChannelBuilder<?> to(HostAndPort host);
     }
 
     /** The next response of a stream, or the error that ended it. */
@@ -95,7 +97,7 @@ final class ChangeStream implements AutoCloseable {
     /** The connections the configuration describes. */
     static Channels channels(HorusConnectorConfig config) {
         ChannelCredentials credentials = credentials(config);
-        return host -> Grpc.newChannelBuilderForAddress(host, config.port(), credentials);
+        return host -> Grpc.newChannelBuilderForAddress(host.getHost(), host.getPort(), credentials);
     }
 
     private static ChannelCredentials credentials(HorusConnectorConfig config) {
@@ -104,13 +106,13 @@ final class ChangeStream implements AutoCloseable {
         }
         try {
             TlsChannelCredentials.Builder tls = TlsChannelCredentials.newBuilder();
-            String ca = config.getConfig().getString(HorusConnectorConfig.TLS_CA);
+            String ca = config.tlsCa();
             if (ca != null) {
                 tls.trustManager(new File(ca));
             }
-            String cert = config.getConfig().getString(HorusConnectorConfig.TLS_CERT);
+            String cert = config.tlsCert();
             if (cert != null) {
-                tls.keyManager(new File(cert), new File(config.getConfig().getString(HorusConnectorConfig.TLS_KEY)));
+                tls.keyManager(new File(cert), new File(config.tlsKey()));
             }
             return tls.build();
         }
@@ -147,6 +149,13 @@ final class ChangeStream implements AutoCloseable {
             case INVALID_ARGUMENT, NOT_FOUND, FAILED_PRECONDITION, OUT_OF_RANGE, UNAUTHENTICATED, PERMISSION_DENIED -> true;
             default -> false;
         };
+    }
+
+    /** What went wrong. */
+    static String describe(StatusRuntimeException e) {
+        Status status = e.getStatus();
+        return (status.getDescription() == null ? status.getCode().toString() : status.getDescription())
+                + (status.getCause() == null ? "" : ": " + status.getCause().getMessage());
     }
 
     /** Has the node send another response, for one that was handled. */

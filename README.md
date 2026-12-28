@@ -16,7 +16,7 @@ horus -listen-address 10.0.0.1:7000 -change-stream-addr 10.0.0.1:9142 …
 CREATE TABLE shop.orders (…) WITH transactional_mode = 'full' AND cdc = true;
 ```
 
-Build the connector with Java 21 and Maven, unpack `target/debezium-connector-horus-*-plugin.zip` into a directory of
+Build the connector with Java 17 or later and Maven, unpack `target/debezium-connector-horus-*-plugin.zip` into a directory of
 Kafka Connect's `plugin.path`, and create a connector:
 
 ```sh
@@ -42,8 +42,8 @@ The changes of `shop.orders` are then in the topic `prod.shop.orders`.
 | Property | Default | |
 |---|---|---|
 | `topic.prefix` | | What the names of the topics begin with. The offset is stored by it: do not change it |
-| `database.hostname` | | Nodes, separated by commas. The connector reads from one, and goes on with another if it fails |
-| `database.port` | `9142` | The change stream port |
+| `database.hostname` | | Nodes, separated by commas, as `host` or `host:port`. The connector reads from one, and goes on with another if it fails |
+| `database.port` | `9142` | The change stream port, of the nodes given without one |
 | `database.user`, `database.password` | | On a cluster with authentication. The user needs `SELECT`, and `UNMASK` if there are masked columns. Tables it may not read are left out |
 | `database.tls.enabled` | `false` | |
 | `database.tls.ca`, `database.tls.cert`, `database.tls.key` | | PEM files: the CA (those Java trusts if not set), and a client certificate |
@@ -131,7 +131,7 @@ in JMX, as `debezium.horus:type=connector-metrics,context=streaming,server=<topi
 
 | Attribute | |
 |---|---|
-| `MilliSecondsBehindEverything` | How long ago everything was read: every change made before then has been received. A few seconds while nothing changes. It grows if nothing is received, and while a table is copied. `-1` before the first response |
+| `MilliSecondsBehindEverything` | How long ago everything was read: every change made before then has been received. A few seconds while nothing changes. It grows if nothing is received. `-1` while it is not known: before the first response, and while parts of a table are yet to be copied (see `Copying`) |
 | `Copying` | Whether a table is being copied |
 | `CopiedPercent` | How much of each table is copied, by its tokens |
 | `CopiedRows` | How many rows of each table were copied since the task started |
@@ -145,6 +145,8 @@ sends nothing at all for a minute, the connector goes on with another one.
 ## Limits
 
 - Incremental snapshots (Debezium's signals) are not supported.
+- CQL has an "empty" value of every type, such as `blobAsInt(0x)`. It is `null` in the messages. In a primary key it is an
+  empty string if the type is one in the messages, and the connector fails if it is not.
 
 ## Tests
 
