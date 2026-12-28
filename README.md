@@ -106,7 +106,8 @@ write, `ts_us`: the same as its `WRITETIME`.
 
 Every change arrives at least once: some come again after a restart, or the failure of a node, with the same `ts_us`.
 While a table is copied, changes of rows not yet copied may come too. What holds is the message of a row with the
-highest `ts_us`.
+highest `ts_us`, of those since the table was last truncated: a row written as that happens may have a lower one than it
+had before.
 
 The message of a truncated table has no key, and as `ts_us` the time the connector heard of it, which may be later than
 that of the changes after it: it goes by its place in the topic. With more than one partition, that is not known for the
